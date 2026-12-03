@@ -153,7 +153,7 @@ const dict = {
   'External Storage': 121,
   'FileBrowser Quantum': 123,
   NextExplorer: 163,
-  "Show other StartOS services' files as folders in Nextcloud Files, via the built-in External Storage app.": 124,
+  "Show other StartOS services' files and the shared volumes Nextcloud has access to as folders in Nextcloud Files, via the built-in External Storage app.": 124,
   'Not mounted': 128,
   'Available to all users': 129,
   'Available to specific users': 130,
@@ -225,6 +225,13 @@ const dict = {
   'Talk’s settings could not be applied. Restart Nextcloud to retry; the service logs have details.': 192,
   'Waiting for maintenance to finish': 193,
   'Applying Talk settings...': 194,
+
+  // Shared volumes
+  'Shared Volumes': 195,
+  'Not available: ${names}': 196,
+  'Available: ${names}': 197,
+  'read-only': 198,
+  '- Available to all users: every Nextcloud user sees this shared volume in Files.\n- Available to specific users: only the users you pick see it.': 199,
 } as const
 
 /**

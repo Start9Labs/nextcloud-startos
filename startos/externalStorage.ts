@@ -167,3 +167,25 @@ export function driveOf(
   const name = dir.slice(prefix.length)
   return isDrive(meta, name) ? name : null
 }
+
+/**
+ * Every granted shared volume is mounted at `<this>/<volume name>`, read-only or
+ * writable as granted. Other packages mount it at the same path, so never
+ * change it.
+ */
+const SHARED_VOLUMES_DIR = '/mnt/volumes'
+export const sharedVolumePath = (name: string) =>
+  `${SHARED_VOLUMES_DIR}/${name}`
+
+/** Whether a `files_external` entry points into a shared volume. */
+export const isSharedVolumeMount = (m: ExternalMountRow) =>
+  mountDataDir(m).startsWith(`${SHARED_VOLUMES_DIR}/`)
+
+/** A granted shared volume as its `files_external` entry should be. */
+export type SharedVolumeEntry = {
+  id: string
+  name: string
+  readonly: boolean
+  /** Nextcloud users the folder is available to; empty means all users. */
+  users: string[]
+}

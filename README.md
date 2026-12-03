@@ -75,6 +75,8 @@ Three volumes.
 
 An external-storage source's volume is mounted into the Nextcloud container as well — NextExplorer's lands at `/mnt/nextexplorer` and FileBrowser Quantum's at `/mnt/filebrowser`, outside the `nextcloud` volume. NextExplorer's volume root is a list of locations rather than one tree, so it gets one `files_external` entry per location and none for the root: `Files` as `/NextExplorer`, and every other top-level directory as `/NextExplorer (<location>)` — its File Browser import lands in a location of its own, as can a service pointed at one, and its Add Location action adds more. The root is never exposed, because it also holds every account's private `_users` tree, hidden directories are skipped as they are in NextExplorer's own Locations list, and a directory `www-data` cannot open yet — one another service has just created under its own uid — is left out until it can. **Only a location that exists gets an entry, `Files` included**: NextExplorer creates it on its first start, and the dependency asks only that NextExplorer be installed, so one that has never run surfaces no `/NextExplorer` folder rather than a broken one. **That mount uses `idmap`** to remap the source's on-disk uid to `www-data`, so Nextcloud simply owns the tree: it reads, writes, and moves files with no permission machinery, and the files it creates land back on disk under the source's own uid so the source can still manage them.
 
+**Every shared volume granted to Nextcloud in StartOS is mounted at `/mnt/volumes/<volume name>`**, read-only or writable as granted, and gets a `files_external` entry of its own (see External Storage under Actions). Granting, revoking, renaming a volume or changing its access restarts the service. A volume that is offline when Nextcloud starts is skipped rather than failing the start: its folder stays in Files and Nextcloud reports it unavailable until a start finds the volume online. A local or attached-drive volume keeps its files' on-disk owners: what Nextcloud creates there is owned by `www-data`, and a file another service created is writable by Nextcloud only if its mode allows it. A network-share (CIFS) volume shows every file as `nobody`, mode `0666`, so Nextcloud can change any of them but never their owner or mode.
+
 ## File Models
 
 Two models, and only one of them is upstream's.
@@ -105,7 +107,7 @@ Four settings depart from what upstream would do:
 | `integrity.check.disabled`         | `true`                               | The image adds `ffmpeg` and the package rewrites `config.php`, so the signature check would fail on a correct install         |
 | `default_certificates_bundle_path` | `/etc/ssl/certs/ca-certificates.crt` | Nextcloud's shipped CA bundle changes only with a Nextcloud release; the system store is current with every image build       |
 
-`store.json` is StartOS state that has no place in `config.php`: the install-time admin password (held only until it is shown once), the queue of long-running `occ` tasks, the external-storage selection, the Talk call mode, and the office-suite choice — each of the last two alongside a signature of what was last applied for it, which is how a reconcile knows what to clear before it writes.
+`store.json` is StartOS state that has no place in `config.php`: the install-time admin password (held only until it is shown once), the queue of long-running `occ` tasks, the external-storage selection and the users each shared volume is available to, the Talk call mode, and the office-suite choice — each of the last two alongside a signature of what was last applied for it, which is how a reconcile knows what to clear before it writes.
 
 ## Dependencies
 
@@ -194,6 +196,13 @@ Surfaces another StartOS service's files as a folder in Nextcloud Files, using N
 - **Locations are read when the service starts, not while it runs.** A location that appears later — the File Browser import, a service given a location of its own, one made with NextExplorer's Add Location action — shows up in Files after the next restart; the `external-storage` oneshot runs one `find` per start and touches Nextcloud only when the set of locations has changed. A location that has gone loses its entry at that same point. **A renamed location is a new folder to Nextcloud**, which keys a local storage by its directory: favourites, tags and shares made under the old name do not follow it, whereas an entry deleted and created again on the same directory gets all of them back. What a re-created entry does lose is its own settings — a folder name or the sharing option an admin set on it — so a volume that cannot be read leaves every location's entry as it is, and the next start tries again.
 - **A location's entry is matched by the directory it points at, not by its name**, so a folder renamed in Nextcloud's own External storage settings is kept rather than duplicated.
 
+**Shared volumes need no selection: the grant is the switch.** Every granted volume is listed in the form, by its StartOS name with _(read-only)_ after a read-only grant, and each is available to all users or to a chosen set; it has no off state. Its entry points at `/mnt/volumes/<volume name>`, takes the folder name `/<volume name>`, and carries Nextcloud's _Read only_ mount option exactly when the grant is read-only.
+
+- **Keyed by volume id.** `sharedVolumeUsers` holds each volume's chosen users and `sharedVolumeEntries` the name each volume's entry was last pointed at, both by the volume's id, so a choice survives a rename.
+- **A rename moves the entry, and keeps everything on it.** Nextcloud keys a local storage's file index — and with it every share, favourite, tag and comment on its files — by `local::<datadir>/` in its `storages` table. The `external-storage` oneshot renames that row to the new path in one transaction (two volumes that swapped names included), then points the entry's `datadir` at `/mnt/volumes/<new name>`, and renames the folder too unless an admin had given it a name of their own. A stale index already at the new path is dropped first.
+- **Revoking deletes the entry**, and with it the index, shares and tags on the volume's files. The files on the volume are not touched. An offline volume is not revoked and keeps its entry.
+- **Read/write is real write access.** Every Nextcloud user the volume is available to can create, change, move and delete its files, and those changes happen on the volume itself, for every other service that uses it.
+
 ### Office Suite
 
 Selects the document server that opens office files — Collabora Online, ONLYOFFICE Docs, or none. Collabora is labelled recommended in the form and is the right answer for most installs; the trade-off is set out in `instructions.md` under **Which one to choose**, and rests on a measured round-trip rather than a marketing claim: both engines preserve text, tables, images, links, footnotes and fields exactly, but LibreOffice rewrites style-inherited formatting as direct formatting on each run, where ONLYOFFICE returns the file byte-identical in structure.
@@ -257,7 +266,7 @@ One task, raised at install.
 
 ## Health Checks
 
-Four fixed checks and up to six that appear only while a queued task is running.
+Four fixed checks, one while any shared volume is granted, and up to six that appear only while a queued task is running.
 
 | Check       | Displayed       | Method               | Grace |
 | ----------- | --------------- | -------------------- | ----- |
@@ -273,6 +282,8 @@ The database check reports `starting` until `pg_isready` succeeds; the cache che
 A web-interface failure after the grace period is Nextcloud itself: an app that fails to load, a `config.php` value it rejects, or a database it cannot reach. It names the cause in the service logs. A UI reporting "Update needed — use the command line updater" is the case `finish-upgrade` handles automatically on the next start.
 
 The transient checks — Post-Update Maintenance, Recognize Model Download, Memories Indexing, Memories Map Setup, File Scan, Repair — exist only while their task is pending, and report `loading` with a progress message throughout. During `maintenance:repair` that message is _Maintenance mode: <current step>_. Once the running command has printed nothing for ten minutes, any of them appends _· no output for <time>_ — a silent step is not necessarily a hung one, but hours of silence usually is.
+
+**Shared Volumes** (`shared-volumes`) — present while any shared volume is granted. It names the volumes that mounted and those that were offline when the service started, and fails while any was offline. It is decided at start and checked once; a volume that comes back online appears on the next start.
 
 **Office Connector** (`office-connectors`) — present only while an office suite is selected, and stateless: each poll re-derives its result from `store.json`, the dependency's status and Nextcloud's enabled-app list, so every state heals on its own. Until the `office-suite` oneshot has applied the selection it reports `loading`: _Waiting for Collabora Online to be ready_ while the document server's own health check is not passing — the dependency entry on the service page already says why — and _Setting up Nextcloud Office (Collabora)…_ once it is, while the connector is installed and configured. Once applied, it reads the enabled-app list and fails in two distinct cases, each with its own instruction. Reading that list boots PHP, so a passing check polls every two minutes and a failing one every fifteen seconds; the loading states, which read nothing from Nextcloud, poll every five. The two-minute ceiling is also how long a connector someone has just switched off keeps reading as enabled.
 
@@ -299,6 +310,7 @@ Mixed, and each half is scoped deliberately.
 - **`main` is copied wholesale** — `store.json`.
 - **Three subpaths of `nextcloud` are synced**: `data/` (user files), `config/` (`config.php`), and `custom_apps/` (apps you installed). The rest of the volume — Nextcloud's own code and its built-in `apps/` — is not, because it comes from the image.
 - **External-storage sources are deliberately excluded.** Their files live on the source service's volume, mounted in from outside the synced paths, and that service backs up its own data. Only the mount's configuration and its filecache index travel in the dump, which is enough for the mount to re-link itself on restore.
+- **Shared volumes are excluded too.** Each is a StartOS backup item of its own, and the backup runs with shared mounts disabled. A volume restored from a backup is a new volume, with a new id and no grants: give Nextcloud access to it again, and it appears as a new folder.
 
 **Restore is complete** for everything Nextcloud owns — files, accounts, shares, and installed apps all return. If the restored server publishes different addresses, `trusted_domains` is rebuilt from the live ones on the first start rather than carried over.
 
@@ -311,7 +323,7 @@ Mixed, and each half is scoped deliberately.
 5. **PostgreSQL and Valkey are private sidecars.** Neither can be shared with another service or replaced with an external instance.
 6. **The admin password is shown once and then discarded.** Reset Admin Password is the only recovery.
 7. **The long-running actions restart the service** to run their work, and continue after the action returns.
-8. **External storage is limited to registered sources** — NextExplorer and FileBrowser Quantum — and only while that service is installed.
+8. **External storage is limited to registered sources** — NextExplorer and FileBrowser Quantum — while that service is installed, and to the shared volumes granted to Nextcloud. **Nextcloud's own data directory stays on the `nextcloud` volume**: it cannot be moved onto a shared volume.
 9. **Talk's default `stun.nextcloud.com:443` is left in place** when Talk calls use Coturn or the HPB. The relay's own STUN entry is added alongside it rather than replacing it, since removing an entry the package did not add is the admin's call; delete it in Talk's admin settings to keep reflexive discovery entirely on your own server.
 10. **Talk calls use Coturn, the HPB, or neither.** There is no field for an external TURN or signaling server — configure one directly in Talk's admin settings instead, and leave Talk Calls on Direct only.
 11. **No riscv64 build.** x86_64 and aarch64 only.
@@ -338,6 +350,7 @@ volumes:
   nextcloud: /var/www/html
   db: /var/lib/postgresql (in postgres-sub)
   main: host side (store.json)
+shared_volumes: /mnt/volumes/<volume name> # every grant, read-only or writable as granted; a files_external entry each
 file_models:
   - /var/www/html/config/config.php
   - store.json
@@ -382,6 +395,7 @@ health_checks:
   - valkey # hidden
   - nextcloud # displayed "Web Interface"
   - cron # hidden
+  - shared-volumes # only while a shared volume is granted
   - office-connectors # only while an office suite is selected
   - talk-calls # only while Talk Calls is Coturn or High-performance backend
   - post-update # only while that task is pending; queued on every update

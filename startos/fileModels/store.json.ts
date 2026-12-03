@@ -45,8 +45,19 @@ const shape = z.looseObject({
     .record(z.string(), z.array(z.string()))
     .catch({})
     .default({}),
+  // Shared volume id -> the Nextcloud users its folder is available to. Empty or
+  // absent means all users. DESIRED state: written by the `external-storage`
+  // action, read reactively in setupMain.
+  sharedVolumeUsers: z
+    .record(z.string(), z.array(z.string()))
+    .catch({})
+    .default({}),
+  // Shared volume id -> the volume name its files_external entry points at
+  // (`/mnt/volumes/<name>`). ACTUAL state: written by the reconcile oneshot as
+  // each entry is created, moved or deleted, and read with `.once()`.
+  sharedVolumeEntries: z.record(z.string(), z.string()).catch({}).default({}),
   // ACTUAL state: an opaque signature of the last successfully-applied config
-  // (selected sources + applicable users + discovered drives). The reconcile
+  // (selected sources + applicable users + discovered drives + shared volumes). The reconcile
   // oneshot compares it to the desired signature and only does occ work when
   // they differ, then writes the new signature. Read NON-reactively (`.once()`)
   // in setupMain — like
