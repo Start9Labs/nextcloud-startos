@@ -44,8 +44,7 @@ Three images: PostgreSQL and Valkey upstream and unmodified, and Nextcloud's own
 
 | Subcontainer                     | Runs                                                                 |
 | -------------------------------- | -------------------------------------------------------------------- |
-| `nextcloud-sub`                  | The web daemon, and every `occ` oneshot — the one to `attach` to     |
-| `nextcloud-cron`                 | Nextcloud's background job runner (`/cron.sh`)                       |
+| `nextcloud-sub`                  | The web daemon, `/cron.sh` and the `occ` oneshots; they share mounts   |
 | `postgres-sub`                   | The private database                                                 |
 | `valkey`                         | The memcache, locking, and distributed cache backend                 |
 | `coturn-secret-read`             | Temporary; reads Coturn's shared secret through its own mount        |
@@ -75,7 +74,7 @@ Three volumes.
 
 An external-storage source's volume is mounted into the Nextcloud container as well — NextExplorer's lands at `/mnt/nextexplorer` and FileBrowser Quantum's at `/mnt/filebrowser`, outside the `nextcloud` volume. NextExplorer's volume root is a list of locations rather than one tree, so it gets one `files_external` entry per location and none for the root: `Files` as `/NextExplorer`, and every other top-level directory as `/NextExplorer (<location>)` — its File Browser import lands in a location of its own, as can a service pointed at one, and its Add Location action adds more. The root is never exposed, because it also holds every account's private `_users` tree, hidden directories are skipped as they are in NextExplorer's own Locations list, and a directory `www-data` cannot open yet — one another service has just created under its own uid — is left out until it can. **Only a location that exists gets an entry, `Files` included**: NextExplorer creates it on its first start, and the dependency asks only that NextExplorer be installed, so one that has never run surfaces no `/NextExplorer` folder rather than a broken one. **That mount uses `idmap`** to remap the source's on-disk uid to `www-data`, so Nextcloud simply owns the tree: it reads, writes, and moves files with no permission machinery, and the files it creates land back on disk under the source's own uid so the source can still manage them.
 
-**Every shared volume granted to Nextcloud in StartOS is mounted at `/mnt/volumes/<volume name>`**, read-only or writable as granted, and gets a `files_external` entry of its own (see External Storage under Actions). Granting, revoking, renaming a volume or changing its access restarts the service. A volume that is offline when Nextcloud starts is skipped rather than failing the start: its folder stays in Files and Nextcloud reports it unavailable until a start finds the volume online. A local or attached-drive volume keeps its files' on-disk owners: what Nextcloud creates there is owned by `www-data`, and a file another service created is writable by Nextcloud only if its mode allows it. A network-share (CIFS) volume shows every file as `nobody`, mode `0666`, so Nextcloud can change any of them but never their owner or mode.
+**Every shared volume granted to Nextcloud in StartOS is mounted at `/mnt/volumes/<volume name>`**, read-only or writable as granted, and gets a `files_external` entry of its own (see External Storage under Actions). Granting, revoking, renaming a volume or changing its access restarts the service. A volume that is offline when Nextcloud starts is skipped rather than failing the start: its folder stays in Files and Nextcloud reports it unavailable until a start finds the volume online. A local or attached-drive volume keeps its files' on-disk owners: what Nextcloud creates there is owned by `www-data`, and a file another service created is writable by Nextcloud only if its mode allows it. A network-share (CIFS) volume presents files as `nobody`, mode `0666`. The server still enforces the share credentials' permissions.
 
 ## File Models
 
@@ -185,7 +184,7 @@ Either mode does nothing until the Talk app itself is installed from the Nextclo
 
 ### External Storage
 
-Surfaces another StartOS service's files as a folder in Nextcloud Files, using Nextcloud's built-in External Storage app.
+Surfaces files from another StartOS service or a shared volume through Nextcloud's built-in External Storage app.
 
 - **What it changes:** the selection in `store.json`; through it the package's dependency, the container mount, and Nextcloud's own `files_external` entries, which the `external-storage` oneshot reconciles on the next start.
 - **Cost:** seconds, then a restart.
@@ -196,11 +195,10 @@ Surfaces another StartOS service's files as a folder in Nextcloud Files, using N
 - **Locations are read when the service starts, not while it runs.** A location that appears later — the File Browser import, a service given a location of its own, one made with NextExplorer's Add Location action — shows up in Files after the next restart; the `external-storage` oneshot runs one `find` per start and touches Nextcloud only when the set of locations has changed. A location that has gone loses its entry at that same point. **A renamed location is a new folder to Nextcloud**, which keys a local storage by its directory: favourites, tags and shares made under the old name do not follow it, whereas an entry deleted and created again on the same directory gets all of them back. What a re-created entry does lose is its own settings — a folder name or the sharing option an admin set on it — so a volume that cannot be read leaves every location's entry as it is, and the next start tries again.
 - **A location's entry is matched by the directory it points at, not by its name**, so a folder renamed in Nextcloud's own External storage settings is kept rather than duplicated.
 
-**Shared volumes need no selection: the grant is the switch.** Every granted volume is listed in the form, by its StartOS name with _(read-only)_ after a read-only grant, and each is available to all users or to a chosen set; it has no off state. Its entry points at `/mnt/volumes/<volume name>`, takes the folder name `/<volume name>`, and carries Nextcloud's _Read only_ mount option exactly when the grant is read-only.
+**Shared volumes need no selection: the grant is the switch.** The entry's _Read only_ option follows the grant. `sharedVolumeUsers` holds the choices by volume id; `sharedVolumeFolders` remembers package-assigned folder names so a retry does not take them for custom names.
 
-- **Keyed by volume id.** `sharedVolumeUsers` holds each volume's chosen users and `sharedVolumeEntries` the name each volume's entry was last pointed at, both by the volume's id, so a choice survives a rename.
-- **A rename moves the entry, and keeps everything on it.** Nextcloud keys a local storage's file index — and with it every share, favourite, tag and comment on its files — by `local::<datadir>/` in its `storages` table. The `external-storage` oneshot renames that row to the new path in one transaction (two volumes that swapped names included), then points the entry's `datadir` at `/mnt/volumes/<new name>`, and renames the folder too unless an admin had given it a name of their own. A stale index already at the new path is dropped first.
-- **Revoking deletes the entry**, and with it the index, shares and tags on the volume's files. The files on the volume are not touched. An offline volume is not revoked and keeps its entry.
+- **Nextcloud identifies the volume by its id, not its name.** Each Local entry uses `/mnt/nextcloud-shared-volumes/<volume id>` as its data directory. That path links to the StartOS mount only while it is available. Nextcloud keys the file index by the Local data directory, so a rename keeps its file ids and a different volume reusing a name does not inherit them. A rename updates only the default Files folder name. The package chooses a distinct folder when that name conflicts with another external mount or a registered source's default.
+- **Revoking removes the entry without touching the files.** An offline volume is still granted and retains its entry.
 - **Read/write is real write access.** Every Nextcloud user the volume is available to can create, change, move and delete its files, and those changes happen on the volume itself, for every other service that uses it.
 
 ### Office Suite
@@ -340,8 +338,7 @@ architectures:
   - x86_64
   - aarch64
 subcontainers:
-  - nextcloud-sub # web daemon and every occ oneshot; the one to attach to
-  - nextcloud-cron # /cron.sh background jobs
+  - nextcloud-sub # web daemon, /cron.sh and occ oneshots; the one to attach to
   - postgres-sub # private database
   - valkey # memcache, locking, distributed cache
   - coturn-secret-read # temporary; reads Coturn's shared secret

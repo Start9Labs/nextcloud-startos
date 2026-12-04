@@ -6,14 +6,18 @@ import {
   ExternalMountRow,
   ExternalStorageSource,
   LOCAL_STORAGE,
+  SHARED_VOLUME_DATA_DIR,
   SharedVolumeEntry,
   driveDataDir,
   driveMountPoint,
   driveOf,
   drivesOf,
   externalStorageMeta,
-  isSharedVolumeMount,
   mountDataDir,
+  normalizeStorageUsers,
+  sharedVolumeDataDir,
+  sharedVolumeFolder,
+  sharedVolumeId,
   sharedVolumePath,
 } from './externalStorage'
 import { configPhp } from './fileModels/config.php'
@@ -26,7 +30,7 @@ import {
 import { i18n } from './i18n'
 import { sdk } from './sdk'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
   appliedOfficeSuite,
@@ -275,7 +279,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       id,
       name,
       readonly,
-      users: [...new Set(volumeUsers[id] ?? [])].sort(),
+      users: normalizeStorageUsers(volumeUsers[id]),
     }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 
@@ -500,16 +504,23 @@ export const main = sdk.setupMain(async ({ effects }) => {
     mounts,
     'nextcloud-sub',
   )
-  // An offline volume is skipped rather than failing the start. Nextcloud
-  // reports its folder unavailable until a later start mounts it.
+  const nextcloudRoot = await nextcloudSub.rootfs
   const mountedVolumes: { name: string; mounted: boolean }[] = []
+  if (grants.length) {
+    await mkdir(`${nextcloudRoot}${SHARED_VOLUME_DATA_DIR}`, { recursive: true })
+  }
   for (const { id, name, readonly } of grants) {
+    const mountpoint = sharedVolumePath(name)
     const outcome = await nextcloudSub.tryMountSharedVolume({
       id,
-      mountpoint: sharedVolumePath(name),
+      mountpoint,
       readonly,
     })
-    mountedVolumes.push({ name, mounted: outcome.kind === 'mounted' })
+    const mounted = outcome.kind === 'mounted'
+    if (mounted) {
+      await symlink(mountpoint, `${nextcloudRoot}${sharedVolumeDataDir(id)}`)
+    }
+    mountedVolumes.push({ name, mounted })
   }
   const volumeNames = (mounted: boolean) =>
     mountedVolumes
@@ -550,7 +561,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // editor on Nextcloud's own origin has to be written before the web daemon
   // starts rather than reconciled after it.
   await writeFile(
-    `${await nextcloudSub.rootfs}/etc/apache2/conf-enabled/startos-office.conf`,
+    `${nextcloudRoot}/etc/apache2/conf-enabled/startos-office.conf`,
     officeSuite && officeBackend
       ? renderOfficeProxyConf(officeSuite, officeBackend)
       : '',
@@ -570,7 +581,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           .const()
       : null
   await writeFile(
-    `${await nextcloudSub.rootfs}/etc/apache2/conf-enabled/startos-talk.conf`,
+    `${nextcloudRoot}/etc/apache2/conf-enabled/startos-talk.conf`,
     signalingBackend
       ? [
           `<Location "${TALK_SIGNALING_PATH}">`,
@@ -584,7 +595,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // Talk calls the signaling server at its public URL; resolving that host to
   // the bridge keeps the call on this server.
   if (talk?.signaling && !talk.signaling.ip) {
-    const hostsPath = `${await nextcloudSub.rootfs}/etc/hosts`
+    const hostsPath = `${nextcloudRoot}/etc/hosts`
     const hosts = (await readFile(hostsPath, 'utf8'))
       .split('\n')
       .filter((l) => l && !l.endsWith('# startos-talk'))
@@ -671,12 +682,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
         requires: ['chown', 'postgres', 'valkey'],
       })
       .addDaemon('cron', {
-        subcontainer: sdk.SubContainer.of(
-          effects,
-          { imageId: 'nextcloud' },
-          mounts,
-          'nextcloud-cron',
-        ),
+        subcontainer: nextcloudSub,
         exec: {
           command: ['/cron.sh'],
           env: getNextcloudEnv(postgresEnv),
@@ -1578,24 +1584,7 @@ type OccMount = ExternalMountRow & {
   options?: Record<string, unknown>
 }
 
-const normMountPoint = (s: string) => s.replace(/^\/+/, '')
-
-/**
- * Bring Nextcloud's `files_external` entries in line with the selected sources
- * and each source's chosen applicable users. For each selected source it
- * ensures a `files_external` mount exists and that its applicable-users set
- * matches that source's selection (empty = all users); for each KNOWN-but-
- * unselected source it deletes any matching mount. A source whose volume is a
- * list of drives gets one mount per drive found there instead, under the same
- * users, and loses the mount of a drive that has gone. Every granted shared
- * volume gets a mount too, through reconcileSharedVolumes. State is
- * tracked by an opaque signature of (sources + per-source users + drives found
- * + shared volumes): if it already
- * matches, nothing runs; otherwise the full reconcile runs and — only if every
- * step succeeded — the new signature is recorded, so a failure retries on the
- * next chain build. Failures are logged rather than thrown, so one bad source
- * never takes down the whole service.
- */
+/** A partial reconciliation must retry even if the desired configuration reverts. */
 async function reconcileExternalStorage(
   subc: Awaited<ReturnType<typeof getNextcloudSub>>,
   abort: AbortSignal,
@@ -1606,9 +1595,8 @@ async function reconcileExternalStorage(
   configured: string,
 ): Promise<void> {
   const enabled = [...desired].sort()
-  // The applicable-user signature for a source (sorted, de-duped; [] = all).
-  const usersFor = (id: ExternalStorageSource): string[] =>
-    [...new Set(usersBySource[id] ?? [])].sort()
+  const usersFor = (id: ExternalStorageSource) =>
+    normalizeStorageUsers(usersBySource[id])
   // The drives at the top of each selected multi-drive source's volume. Read
   // on every build, ahead of the signature check, because a drive appears and
   // disappears with no change to the selection: one `find`, no PHP. Null when
@@ -1659,7 +1647,8 @@ async function reconcileExternalStorage(
   // install with no selection short-circuits with zero occ calls (and never
   // touches a /FileBrowser mount a user may have created by hand).
   const emptySig = JSON.stringify({ v: 2, sources: [], users: {} })
-  if (desiredSig === (configured || emptySig)) return
+  if (desiredSig === (configured || emptySig) || abort.aborted) return
+  await storeJson.merge(effects, { externalStoragesConfigured: 'pending' })
 
   const occ = (args: string[]) =>
     subc.exec(['php', 'occ', ...args], { user: 'www-data' })
@@ -1678,14 +1667,6 @@ async function reconcileExternalStorage(
     )
     return null
   }
-  // A shared volume named like a source's folder is never taken for it.
-  const matchingMounts = (mounts: OccMount[], ncMountPoint: string) =>
-    mounts.filter(
-      (x) =>
-        !isSharedVolumeMount(x) &&
-        normMountPoint(String(x.mount_point ?? '')) ===
-          normMountPoint(ncMountPoint),
-    )
 
   // A system mount with no applicable users or groups is available to all.
   // Add wanted users before removing stale entries, so a failed grant never
@@ -1748,19 +1729,13 @@ async function reconcileExternalStorage(
     }
   }
 
-  // Make sure a mount exists — `find` picks it out of the current list — with
-  // the wanted applicable users, the rescan option and any `options` given.
-  // False when a step failed.
   const ensureMount = async (
-    find: (mounts: OccMount[]) => OccMount | undefined,
+    mount: OccMount | undefined,
     ncMountPoint: string,
     dataDir: string,
     wanted: string[],
     options: Record<string, number | boolean> = {},
   ): Promise<boolean> => {
-    const listed = await listMounts()
-    if (!listed) return false
-    const mount = find(listed)
     const to = wanted.length ? wanted.join(', ') : 'all users'
     // Rescan on access so out-of-band writes by the source service appear in
     // Nextcloud without a manual file scan.
@@ -1775,6 +1750,7 @@ async function reconcileExternalStorage(
           user: 'www-data',
           input: JSON.stringify([
             {
+              mount_id: null,
               mount_point: ncMountPoint,
               storage: LOCAL_STORAGE,
               authentication_type: 'null::null',
@@ -1854,50 +1830,45 @@ async function reconcileExternalStorage(
     const { ncMountPoint, dataDir } = meta
     const selected = desired.includes(id)
     try {
+      const found = selected && meta.drives ? drives[id] : []
+      if (found == null) {
+        allOk = false
+        continue
+      }
+      const listed = await listMounts()
+      if (!listed) {
+        allOk = false
+        continue
+      }
       if (!meta.drives) {
-        // One tree, one mount, known by its folder name.
+        const matched = listed.filter((m) => mountDataDir(m) === dataDir)
         if (selected) {
           const ok = await ensureMount(
-            (mounts) => matchingMounts(mounts, ncMountPoint)[0],
+            matched[0],
             ncMountPoint,
             dataDir,
             usersFor(id),
           )
           if (!ok) allOk = false
         } else {
-          const listed = await listMounts()
-          if (!listed) allOk = false
-          for (const m of matchingMounts(listed ?? [], ncMountPoint)) {
+          for (const m of matched) {
             if (!(await deleteMount(m))) allOk = false
           }
         }
         continue
       }
 
-      // One mount per drive found, under the source's own users; none once the
-      // source is cleared. Only a drive that exists gets one — `dataDir` too,
-      // or a source that has never started would surface as a broken folder.
-      // An unreadable volume leaves every mount as it is and the signature
-      // unrecorded, so the next build tries again.
-      const found = selected ? drives[id] : []
-      if (found == null) {
-        allOk = false
-        continue
-      }
       for (const drive of found) {
         if (abort.aborted) return
-        const dir = driveDataDir(meta, drive)
         const ok = await ensureMount(
-          (mounts) => mounts.find((m) => driveOf(meta, m) === drive),
+          listed.find((m) => driveOf(meta, m) === drive),
           driveMountPoint(meta, drive),
-          dir,
+          driveDataDir(meta, drive),
           usersFor(id),
         )
         if (!ok) allOk = false
       }
-      const listed = await listMounts()
-      if (!listed) allOk = false
-      for (const m of listed ?? []) {
+      for (const m of listed) {
         const drive = driveOf(meta, m)
         if (drive === null || found.includes(drive)) continue
         if (!(await deleteMount(m))) allOk = false
@@ -1911,217 +1882,104 @@ async function reconcileExternalStorage(
   if (abort.aborted) return
   if (
     !(await reconcileSharedVolumes(
-      subc,
       abort,
       effects,
       volumes,
       listMounts,
       ensureMount,
       deleteMount,
+      async (mount, folder) => {
+        const res = await occ([
+          'files_external:config',
+          String(mount.mount_id),
+          'mount_point',
+          folder,
+        ])
+        if (res.exitCode !== 0) {
+          console.error(
+            `external-storage: could not rename ${mount.mount_point}: ${res.stderr.toString()}`,
+          )
+        }
+        return res.exitCode === 0
+      },
     ))
   )
     allOk = false
 
   if (abort.aborted) return
-  // Record the new signature only if every step succeeded, so a failure retries
-  // next build. Written non-reactively (setupMain reads
-  // externalStorages / externalStorageUsers, not this field, reactively) so the
-  // write never rebuilds the chain. Plain string → merge replaces it wholesale.
+  // A failed reconcile leaves the signature pending.
   if (allOk) {
     await storeJson.merge(effects, { externalStoragesConfigured: desiredSig })
   }
 }
 
-/**
- * Renames local storages in Nextcloud's `storages` table, given `[from, to]`
- * data directories on stdin as JSON. Nextcloud keys a local storage's file
- * index, and with it every share, tag and comment on its files, by
- * `local::<datadir>/`, so moving an entry's datadir without this starts an
- * empty index. A pair whose `from` storage does not exist is skipped; a
- * stale storage already at `to` is dropped. All or nothing.
- */
-const MOVE_STORAGES_PHP = `
-require_once '/var/www/html/lib/base.php';
-$moves = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
-$db = \\OCP\\Server::get(\\OCP\\IDBConnection::class);
-$storageId = fn (string $dir): string =>
-  \\OC\\Files\\Cache\\Storage::adjustStorageId('local::' . rtrim($dir, '/') . '/');
-$numericId = function (string $id) use ($db) {
-  $q = $db->getQueryBuilder();
-  $q->select('numeric_id')->from('storages')
-    ->where($q->expr()->eq('id', $q->createNamedParameter($id)));
-  return $q->executeQuery()->fetchOne();
-};
-$rename = function (string $from, string $to) use ($db): void {
-  $q = $db->getQueryBuilder();
-  $q->update('storages')->set('id', $q->createNamedParameter($to))
-    ->where($q->expr()->eq('id', $q->createNamedParameter($from)))
-    ->executeStatement();
-};
-$db->beginTransaction();
-try {
-  $parked = [];
-  foreach ($moves as $i => [$from, $to]) {
-    if ($numericId($storageId($from)) === false) continue;
-    $rename($storageId($from), "startos-move::$i");
-    $parked["startos-move::$i"] = $storageId($to);
-  }
-  foreach ($parked as $tmp => $to) {
-    $stale = $numericId($to);
-    if ($stale !== false) {
-      \\OC\\Files\\Cache\\Storage::removeFileCacheEntries((int)$stale);
-      foreach (['mounts' => 'storage_id', 'storages' => 'numeric_id'] as $table => $column) {
-        $q = $db->getQueryBuilder();
-        $q->delete($table)
-          ->where($q->expr()->eq($column, $q->createNamedParameter((int)$stale, \\OCP\\DB\\QueryBuilder\\IQueryBuilder::PARAM_INT)))
-          ->executeStatement();
-      }
-    }
-    $rename($tmp, $to);
-  }
-  $db->commit();
-} catch (\\Throwable $e) {
-  $db->rollBack();
-  fwrite(STDERR, $e->getMessage() . PHP_EOL);
-  exit(1);
-}
-`
-
-/**
- * Bring the `files_external` entries of shared volumes in line with the
- * grants: one entry per granted volume at `/mnt/volumes/<name>`, read-only as
- * granted, available to the volume's chosen users. A revoked volume's entry is
- * deleted; an offline volume keeps its entry. A renamed volume's entry is
- * moved, with its file index, rather than replaced. `sharedVolumeEntries`
- * records which name each volume's entry points at, and is written after every
- * step so an interrupted run resumes. False when a step failed.
- */
 async function reconcileSharedVolumes(
-  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
   abort: AbortSignal,
   effects: T.Effects,
   volumes: SharedVolumeEntry[],
   listMounts: () => Promise<OccMount[] | null>,
   ensureMount: (
-    find: (mounts: OccMount[]) => OccMount | undefined,
+    mount: OccMount | undefined,
     ncMountPoint: string,
     dataDir: string,
     wanted: string[],
     options: Record<string, number | boolean>,
   ) => Promise<boolean>,
-  deleteMount: (m: OccMount) => Promise<boolean>,
+  deleteMount: (mount: OccMount) => Promise<boolean>,
+  renameMount: (mount: OccMount, folder: string) => Promise<boolean>,
 ): Promise<boolean> {
-  const occ = (args: string[]) =>
-    subc.exec(['php', 'occ', ...args], { user: 'www-data' })
-  const entries: Record<string, string> = {
-    ...((await storeJson.read((s) => s.sharedVolumeEntries).once()) ?? {}),
+  const listed = await listMounts()
+  if (!listed) return false
+  const folders = {
+    ...((await storeJson.read((s) => s.sharedVolumeFolders).once()) ?? {}),
   }
   const record = () =>
     storeJson.update(effects, (s) =>
-      s ? { ...s, sharedVolumeEntries: { ...entries } } : null,
-    )
-  const atPath = (mounts: OccMount[], name: string) =>
-    mounts.filter(
-      (m) =>
-        m.storage === LOCAL_STORAGE &&
-        mountDataDir(m) === sharedVolumePath(name),
+      s ? { ...s, sharedVolumeFolders: { ...folders } } : null,
     )
   let ok = true
-
-  // Names still held by the entry of a volume that could not be released. A
-  // volume taking one of these names waits for the next run.
-  const held = new Set<string>()
-  const granted = new Set(volumes.map((v) => v.id))
-  for (const [id, name] of Object.entries(entries)) {
-    if (granted.has(id)) continue
+  const retained = new Set(volumes.map((v) => v.id))
+  for (const mount of listed) {
     if (abort.aborted) return false
-    const listed = await listMounts()
-    let removed = listed !== null
-    for (const m of atPath(listed ?? [], name)) {
-      if (!(await deleteMount(m))) removed = false
-    }
-    if (removed) {
-      delete entries[id]
-      await record()
-      console.info(`external-storage: removed revoked shared volume ${name}`)
-    } else {
+    const id = sharedVolumeId(mount)
+    if (id === null || retained.has(id)) continue
+    if (!(await deleteMount(mount))) {
+      retained.add(id)
       ok = false
-      held.add(name)
     }
   }
-
-  const ready = volumes.filter((v) => {
-    if (!held.has(v.name)) return true
-    ok = false
-    return false
-  })
-  const moves = ready.filter((v) => entries[v.id] && entries[v.id] !== v.name)
-  if (moves.length) {
-    // Entries are picked out before any datadir changes, so two volumes that
-    // swapped names are never mistaken for each other.
-    const listed = await listMounts()
-    if (!listed) return false
-    const moving = moves.map((v) => ({
-      volume: v,
-      from: entries[v.id],
-      mounts: atPath(listed, entries[v.id]),
-    }))
-    const res = await subc.exec(['php', '-r', MOVE_STORAGES_PHP], {
-      user: 'www-data',
-      input: JSON.stringify(
-        moving.map(({ volume, from }) => [
-          sharedVolumePath(from),
-          sharedVolumePath(volume.name),
-        ]),
-      ),
-    })
-    if (res.exitCode !== 0) {
-      console.error(
-        `external-storage: could not move the file index of renamed shared volumes: ${res.stderr.toString()}`,
-      )
-      return false
-    }
-    for (const { volume, from, mounts } of moving) {
-      if (abort.aborted) return false
-      let moved = true
-      for (const m of mounts) {
-        const id = String(m.mount_id)
-        const steps = [
-          ['datadir', sharedVolumePath(volume.name)],
-          // A folder an admin renamed in Nextcloud keeps its name.
-          ...(normMountPoint(String(m.mount_point ?? '')) === from
-            ? [['mount_point', `/${volume.name}`]]
-            : []),
-        ]
-        for (const [key, value] of steps) {
-          const r = await occ(['files_external:config', id, key, value])
-          if (r.exitCode !== 0) {
-            moved = false
-            console.error(
-              `external-storage: could not set ${key} of mount ${id} for renamed shared volume ${volume.name}: ${r.stderr.toString()}`,
-            )
-          }
-        }
-      }
-      if (moved) {
-        entries[volume.id] = volume.name
-        await record()
-        console.info(
-          `external-storage: shared volume ${from} renamed to ${volume.name}`,
-        )
-      } else {
-        ok = false
-      }
-    }
+  const forgotten = Object.keys(folders).filter((id) => !retained.has(id))
+  if (forgotten.length) {
+    for (const id of forgotten) delete folders[id]
+    await record()
   }
 
-  for (const v of ready) {
+  for (const v of volumes) {
     if (abort.aborted) return false
-    if (entries[v.id] && entries[v.id] !== v.name) continue
+    const mounts = await listMounts()
+    if (!mounts) return false
+    const mount = mounts.find((m) => sharedVolumeId(m) === v.id)
+    const managed = !mount || folders[v.id]?.includes(mount.mount_point)
+    const folder =
+      mount && !managed
+        ? mount.mount_point
+        : sharedVolumeFolder(
+            v.name,
+            new Set(mounts.filter((m) => m !== mount).map((m) => m.mount_point)),
+          )
+    if (mount?.mount_point !== folder) {
+      folders[v.id] = mount ? [mount.mount_point, folder] : [folder]
+      await record()
+      if (abort.aborted) return false
+      if (mount && !(await renameMount(mount, folder))) {
+        ok = false
+        continue
+      }
+    }
     const ensured = await ensureMount(
-      (mounts) => atPath(mounts, v.name)[0],
-      `/${v.name}`,
-      sharedVolumePath(v.name),
+      mount,
+      folder,
+      sharedVolumeDataDir(v.id),
       v.users,
       { readonly: v.readonly },
     )
@@ -2129,8 +1987,8 @@ async function reconcileSharedVolumes(
       ok = false
       continue
     }
-    if (entries[v.id] !== v.name) {
-      entries[v.id] = v.name
+    if (managed && (folders[v.id]?.length ?? 0) > 1) {
+      folders[v.id] = [folder]
       await record()
     }
   }

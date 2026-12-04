@@ -50,15 +50,15 @@ Point a Nextcloud desktop or mobile client (or any WebDAV client) at the **WebDA
 
 ### Shared volumes
 
-A StartOS shared volume — a folder on your server's storage, an external drive, or a network share — can be given to Nextcloud under **Shared Volumes** on this service's page in StartOS. Each volume you give Nextcloud access to appears as a folder with the volume's name in Nextcloud **Files**, available to all users until you choose otherwise. Nextcloud restarts whenever you give or take away access, rename a volume, or change its access.
+A StartOS shared volume — a folder on your server's storage, an external drive, or a network share — can be given to Nextcloud under **Shared Volumes** on this service's page in StartOS. Each volume you give Nextcloud access to appears as a folder in Nextcloud **Files**, available to all users until you choose otherwise. Nextcloud restarts whenever you give or take away access, rename a volume, or change its access.
 
 - **Who sees it.** Run the **External Storage** action to make a volume available to all Nextcloud users or only to the users you pick. Your choice follows the volume if you rename it.
 - **Read-only access** lets Nextcloud users open and download the volume's files, but not change them.
 - **Read/write access** lets every Nextcloud user the volume is available to create, change, move and delete its files. Those changes are made on the volume itself, so every other service using the volume sees them, and a file deleted in Nextcloud goes to Nextcloud's trash, not to the volume.
-- **Files another service created** on a volume on your server's storage or an external drive may be read-only in Nextcloud, depending on how that service saved them. On a network share Nextcloud can change every file.
-- **Renaming a volume** renames its folder in Nextcloud, and its shares, favourites and tags stay in place. If you renamed the folder yourself in Nextcloud's External storage settings, your name is kept.
-- **Taking away access** removes the folder, and with it any shares, favourites and tags on its files. The files on the volume are not touched.
-- **An offline volume**, such as an unplugged drive, stays listed in Files but cannot be opened, and the **Shared Volumes** health check names it. Restart Nextcloud once the volume is back.
+- **Files another service created** on a volume on your server's storage or an external drive may be read-only in Nextcloud, depending on how that service saved them. On a network share, Nextcloud can change only the files the share account can write.
+- **Folder names** follow the volume's name, with a different name if it would conflict with another external storage folder. Renaming a volume keeps its shares, favourites and tags. If you named the folder yourself in Nextcloud's External storage settings, your name is kept.
+- **Taking away access** removes the folder. The files stay on the volume, but you can't open them through Nextcloud, even through a share.
+- **An offline volume**, such as an unplugged drive, stays listed in Files but cannot be opened, and the **Shared Volumes** health check names it. If it still shows as offline after the volume is back, restart Nextcloud.
 - **Backups.** A backup of Nextcloud does not include its shared volumes. Back each volume up on its own in StartOS. A volume restored from a backup is a new volume: give Nextcloud access to it again, and it appears as a new folder.
 - Nextcloud keeps its own files on its own storage. A shared volume cannot hold them.
 
