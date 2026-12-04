@@ -163,39 +163,37 @@ export const externalStorage = sdk.Action.withInput(
     }
   },
 
-  // persist: translate each shown dropdown back into externalStorages +
-  // per-source users (the shape setupMain's reconcile consumes). Sources that
-  // weren't shown (service not installed) are left out — so uninstalling a
-  // service and re-saving drops its selection rather than leaving a broken mount.
+  // persistence
   async ({ effects, input }) => {
     const dropdowns = input as Record<string, UnionVal | undefined>
-    const externalStorages: ExternalStorageSource[] = []
-    const externalStorageUsers: Record<string, string[]> = {}
-    for (const id of EXTERNAL_STORAGE_SOURCES) {
-      const u = dropdowns[id]
-      if (!u) continue
-      const state = toState(u)
-      if (state.enabled) externalStorages.push(id)
-      externalStorageUsers[id] = state.users
+    const installed = await installedSources(effects)
+    const volumeUserChanges: Record<string, string[]> = {}
+    for (const { id } of await sdk.getSharedVolumes(effects).once()) {
+      const u = dropdowns[volumeKey(id)]
+      if (u) volumeUserChanges[id] = toState(u).users
     }
-    // Keyed by id, so a later rename keeps the choice. Revoked volumes drop out.
-    const sharedVolumeUsers: Record<string, string[]> = {}
-    for (const v of await sdk.getSharedVolumes(effects).once()) {
-      const u = dropdowns[volumeKey(v.id)]
-      if (u) sharedVolumeUsers[v.id] = toState(u).users
-    }
-    await storeJson.update(effects, (s) =>
-      s
-        ? {
-            ...s,
-            externalStorages,
-            externalStorageUsers: {
-              ...s.externalStorageUsers,
-              ...externalStorageUsers,
-            },
-            sharedVolumeUsers,
-          }
-        : null,
-    )
+
+    // Omitted fields cannot change volume access or disable an installed source.
+    await storeJson.update(effects, (s) => {
+      if (!s) return null
+      const externalStorages: ExternalStorageSource[] = []
+      const externalStorageUsers = { ...s.externalStorageUsers }
+      for (const id of installed) {
+        const u = dropdowns[id]
+        if (!u) {
+          if (s.externalStorages.includes(id)) externalStorages.push(id)
+          continue
+        }
+        const state = toState(u)
+        if (state.enabled) externalStorages.push(id)
+        externalStorageUsers[id] = state.users
+      }
+      return {
+        ...s,
+        externalStorages,
+        externalStorageUsers,
+        sharedVolumeUsers: { ...s.sharedVolumeUsers, ...volumeUserChanges },
+      }
+    })
   },
 )

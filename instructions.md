@@ -52,7 +52,7 @@ Point a Nextcloud desktop or mobile client (or any WebDAV client) at the **WebDA
 
 A StartOS shared volume — a folder on your server's storage, an external drive, or a network share — can be given to Nextcloud under **Shared Volumes** on this service's page in StartOS. Each volume you give Nextcloud access to appears as a folder in Nextcloud **Files**, available to all users until you choose otherwise. Nextcloud restarts whenever you give or take away access, rename a volume, or change its access.
 
-- **Who sees it.** Run the **External Storage** action to make a volume available to all Nextcloud users or only to the users you pick. Your choice follows the volume if you rename it.
+- **Who sees it.** Run the **External Storage** action to make a volume available to all Nextcloud users or only to the users you pick. Your choice stays with that volume if you rename it or grant access to it again.
 - **Read-only access** lets Nextcloud users open and download the volume's files, but not change them.
 - **Read/write access** lets every Nextcloud user the volume is available to create, change, move and delete its files. Those changes are made on the volume itself, so every other service using the volume sees them, and a file deleted in Nextcloud goes to Nextcloud's trash, not to the volume.
 - **Files another service created** on a volume on your server's storage or an external drive may be read-only in Nextcloud, depending on how that service saved them. On a network share, Nextcloud can change only the files the share account can write.
