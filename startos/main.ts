@@ -30,7 +30,7 @@ import {
 import { i18n } from './i18n'
 import { sdk } from './sdk'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
   appliedOfficeSuite,
@@ -507,7 +507,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const nextcloudRoot = await nextcloudSub.rootfs
   const mountedVolumes: { name: string; mounted: boolean }[] = []
   if (grants.length) {
-    await mkdir(`${nextcloudRoot}${SHARED_VOLUME_DATA_DIR}`, { recursive: true })
+    await mkdir(`${nextcloudRoot}${SHARED_VOLUME_DATA_DIR}`, {
+      recursive: true,
+    })
   }
   for (const { id, name, readonly } of grants) {
     const mountpoint = sharedVolumePath(name)
@@ -517,9 +519,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
       readonly,
     })
     const mounted = outcome.kind === 'mounted'
-    if (mounted) {
-      await symlink(mountpoint, `${nextcloudRoot}${sharedVolumeDataDir(id)}`)
-    }
+    const link = `${nextcloudRoot}${sharedVolumeDataDir(id)}`
+    await rm(link, { force: true })
+    if (mounted) await symlink(mountpoint, link)
     mountedVolumes.push({ name, mounted })
   }
   const volumeNames = (mounted: boolean) =>
@@ -1965,7 +1967,9 @@ async function reconcileSharedVolumes(
         ? mount.mount_point
         : sharedVolumeFolder(
             v.name,
-            new Set(mounts.filter((m) => m !== mount).map((m) => m.mount_point)),
+            new Set(
+              mounts.filter((m) => m !== mount).map((m) => m.mount_point),
+            ),
           )
     if (mount?.mount_point !== folder) {
       folders[v.id] = mount ? [mount.mount_point, folder] : [folder]

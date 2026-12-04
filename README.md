@@ -44,7 +44,7 @@ Three images: PostgreSQL and Valkey upstream and unmodified, and Nextcloud's own
 
 | Subcontainer                     | Runs                                                                 |
 | -------------------------------- | -------------------------------------------------------------------- |
-| `nextcloud-sub`                  | The web daemon, `/cron.sh` and the `occ` oneshots; they share mounts   |
+| `nextcloud-sub`                  | The web daemon, `/cron.sh` and the `occ` oneshots; they share mounts |
 | `postgres-sub`                   | The private database                                                 |
 | `valkey`                         | The memcache, locking, and distributed cache backend                 |
 | `coturn-secret-read`             | Temporary; reads Coturn's shared secret through its own mount        |
