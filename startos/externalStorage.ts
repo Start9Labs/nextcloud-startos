@@ -102,11 +102,14 @@ export const externalStorageMeta: Record<
 export const driveDataDir = (meta: ExternalStorageMeta, drive: string) =>
   `${meta.mountpoint}/${drive}`
 
+const driveMountPointPrefix = (meta: ExternalStorageMeta) =>
+  `${meta.ncMountPoint} (`
+
 /** The folder a drive appears as in Nextcloud Files. */
 export const driveMountPoint = (meta: ExternalStorageMeta, drive: string) =>
   driveDataDir(meta, drive) === meta.dataDir
     ? meta.ncMountPoint
-    : `${meta.ncMountPoint} (${drive})`
+    : `${driveMountPointPrefix(meta)}${drive})`
 
 /**
  * Whether a top-level directory of a source's volume is one of its drives.
@@ -143,9 +146,11 @@ export type ExternalMountRow = {
 
 export const LOCAL_STORAGE = '\\OC\\Files\\Storage\\Local'
 
-/** The directory a `files_external` entry points at, without a trailing slash. */
+/** The local data directory without a trailing slash, or null for other backends. */
 export const mountDataDir = (m: ExternalMountRow) =>
-  String(m.configuration?.datadir ?? '').replace(/\/+$/, '')
+  m.storage === LOCAL_STORAGE
+    ? String(m.configuration?.datadir ?? '').replace(/\/+$/, '')
+    : null
 
 /**
  * The drive a `files_external` entry surfaces, or null when it is not one of
@@ -160,10 +165,56 @@ export function driveOf(
   meta: ExternalStorageMeta,
   m: ExternalMountRow,
 ): string | null {
-  if (m.storage !== LOCAL_STORAGE) return null
   const dir = mountDataDir(m)
   const prefix = `${meta.mountpoint}/`
-  if (!dir.startsWith(prefix)) return null
+  if (!dir?.startsWith(prefix)) return null
   const name = dir.slice(prefix.length)
   return isDrive(meta, name) ? name : null
+}
+
+/** The mount path shared with other StartOS services. */
+export const sharedVolumePath = (name: string) => `/mnt/volumes/${name}`
+
+export const SHARED_VOLUME_DATA_DIR = '/mnt/nextcloud-shared-volumes'
+const sharedVolumeDataPrefix = `${SHARED_VOLUME_DATA_DIR}/`
+
+/** Nextcloud's storage identity must survive renames, not follow reused names. */
+export const sharedVolumeDataDir = (id: string) =>
+  `${sharedVolumeDataPrefix}${id}`
+
+/** The volume id owned by a package-managed Local entry. */
+export function sharedVolumeId(m: ExternalMountRow): string | null {
+  const dir = mountDataDir(m)
+  if (!dir?.startsWith(sharedVolumeDataPrefix)) return null
+  const id = dir.slice(sharedVolumeDataPrefix.length)
+  return id && !id.includes('/') ? id : null
+}
+
+export function sharedVolumeFolder(
+  name: string,
+  occupied: ReadonlySet<string>,
+): string {
+  const label = name.normalize().replace(/[\\\x00-\x1f]/g, '-')
+  const preferred = `/${label}`
+  const reserved = Object.values(externalStorageMeta).some(
+    (meta) =>
+      preferred === meta.ncMountPoint ||
+      (meta.drives && preferred.startsWith(driveMountPointPrefix(meta))),
+  )
+  const base = reserved ? `/Shared Volume - ${label}` : preferred
+  let folder = base
+  for (let n = 2; occupied.has(folder); n++) folder = `${base} (${n})`
+  return folder
+}
+
+export const normalizeStorageUsers = (users: string[] = []) =>
+  [...new Set(users)].sort()
+
+/** A granted shared volume as its `files_external` entry should be. */
+export type SharedVolumeEntry = {
+  id: string
+  name: string
+  readonly: boolean
+  /** Nextcloud users the folder is available to; empty means all users. */
+  users: string[]
 }

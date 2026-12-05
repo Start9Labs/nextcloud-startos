@@ -7,13 +7,12 @@ import {
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import { nextcloudMount } from '../utils'
+import { nextcloudMount, userIdOptions } from '../utils'
 
 const { InputSpec, Value, Variants } = sdk
 
-// Live Nextcloud user list (uid -> display name). Reads via occ, so the action
-// is only-running (like Reset Admin Password).
-async function listUsers(effects: T.Effects): Promise<Record<string, string>> {
+// The user list is read live, so the action is only-running.
+async function listUserIds(effects: T.Effects): Promise<string[]> {
   const res = await sdk.SubContainer.withTemp(
     effects,
     { imageId: 'nextcloud' },
@@ -25,7 +24,25 @@ async function listUsers(effects: T.Effects): Promise<Record<string, string>> {
         { user: 'www-data' },
       ),
   )
-  return JSON.parse(res.stdout as string) as Record<string, string>
+  const users = JSON.parse(res.stdout.toString()) as Record<string, string>
+  return Object.keys(users)
+}
+
+const allUsers = {
+  name: i18n('Available to all users'),
+  spec: InputSpec.of({}),
+}
+const specificUsers = {
+  name: i18n('Available to specific users'),
+  spec: InputSpec.of({
+    users: Value.dynamicMultiselect(async ({ effects }) => ({
+      name: i18n('Users'),
+      description: null,
+      default: [],
+      minLength: 1,
+      values: userIdOptions(await listUserIds(effects)),
+    })),
+  }),
 }
 
 // One self-contained control per source: a dropdown that both enables the
@@ -42,21 +59,23 @@ const sourceUnion = (name: string) =>
     default: 'off',
     variants: Variants.of({
       off: { name: i18n('Not mounted'), spec: InputSpec.of({}) },
-      all: { name: i18n('Available to all users'), spec: InputSpec.of({}) },
-      specific: {
-        name: i18n('Available to specific users'),
-        spec: InputSpec.of({
-          users: Value.dynamicMultiselect(async ({ effects }) => ({
-            name: i18n('Users'),
-            description: null,
-            default: [],
-            minLength: 1,
-            values: await listUsers(effects),
-          })),
-        }),
-      },
+      all: allUsers,
+      specific: specificUsers,
     }),
   })
+
+// A granted shared volume is always mounted; only its users are chosen.
+const volumeUnion = (name: string) =>
+  Value.union({
+    name,
+    description: i18n(
+      '- Available to all users: every Nextcloud user sees this shared volume in Files.\n- Available to specific users: only the users you pick see it.',
+    ),
+    default: 'all',
+    variants: Variants.of({ all: allUsers, specific: specificUsers }),
+  })
+
+const volumeKey = (id: string) => `volume:${id}`
 
 // The union value <-> stored (enabled + users) translation.
 type UnionVal =
@@ -95,7 +114,7 @@ export const externalStorage = sdk.Action.withInput(
   async ({ effects }) => ({
     name: i18n('External Storage'),
     description: i18n(
-      "Show other StartOS services' files as folders in Nextcloud Files, via the built-in External Storage app.",
+      "Show other StartOS services' files and the shared volumes Nextcloud has access to as folders in Nextcloud Files, via the built-in External Storage app.",
     ),
     warning: null,
     // Only-running: the user pickers read the live Nextcloud user list via occ.
@@ -104,14 +123,21 @@ export const externalStorage = sdk.Action.withInput(
     visibility: 'enabled',
   }),
 
-  // form: one dropdown per INSTALLED source (built dynamically from effects)
+  // form: one dropdown per INSTALLED source and per granted shared volume
   async ({ effects }) => {
     const ids = await installedSources(effects)
-    return InputSpec.of(
-      Object.fromEntries(
+    const volumes = await sdk.getSharedVolumes(effects).once()
+    return InputSpec.of({
+      ...Object.fromEntries(
         ids.map((id) => [id, sourceUnion(i18n(externalStorageMeta[id].label))]),
       ),
-    )
+      ...Object.fromEntries(
+        volumes.map((v) => [
+          volumeKey(v.id),
+          volumeUnion(v.readonly ? `${v.name} (${i18n('read-only')})` : v.name),
+        ]),
+      ),
+    })
   },
 
   // pre-fill each shown source's dropdown from the current state
@@ -121,26 +147,53 @@ export const externalStorage = sdk.Action.withInput(
       (await storeJson.read((s) => s.externalStorages).const(effects)) ?? []
     const users =
       (await storeJson.read((s) => s.externalStorageUsers).const(effects)) ?? {}
-    return Object.fromEntries(
-      ids.map((id) => [id, toUnion(sources.includes(id), users[id] ?? [])]),
-    )
+    const volumes = await sdk.getSharedVolumes(effects).once()
+    const volumeUsers =
+      (await storeJson.read((s) => s.sharedVolumeUsers).const(effects)) ?? {}
+    return {
+      ...Object.fromEntries(
+        ids.map((id) => [id, toUnion(sources.includes(id), users[id] ?? [])]),
+      ),
+      ...Object.fromEntries(
+        volumes.map((v) => [
+          volumeKey(v.id),
+          toUnion(true, volumeUsers[v.id] ?? []),
+        ]),
+      ),
+    }
   },
 
-  // persist: translate each shown dropdown back into externalStorages +
-  // per-source users (the shape setupMain's reconcile consumes). Sources that
-  // weren't shown (service not installed) are left out — so uninstalling a
-  // service and re-saving drops its selection rather than leaving a broken mount.
+  // persistence
   async ({ effects, input }) => {
     const dropdowns = input as Record<string, UnionVal | undefined>
-    const externalStorages: ExternalStorageSource[] = []
-    const externalStorageUsers: Record<string, string[]> = {}
-    for (const id of EXTERNAL_STORAGE_SOURCES) {
-      const u = dropdowns[id]
-      if (!u) continue
-      const state = toState(u)
-      if (state.enabled) externalStorages.push(id)
-      externalStorageUsers[id] = state.users
+    const installed = await installedSources(effects)
+    const volumeUserChanges: Record<string, string[]> = {}
+    for (const { id } of await sdk.getSharedVolumes(effects).once()) {
+      const u = dropdowns[volumeKey(id)]
+      if (u) volumeUserChanges[id] = toState(u).users
     }
-    await storeJson.merge(effects, { externalStorages, externalStorageUsers })
+
+    // Omitted fields cannot change volume access or disable an installed source.
+    await storeJson.update(effects, (s) => {
+      if (!s) return null
+      const externalStorages: ExternalStorageSource[] = []
+      const externalStorageUsers = { ...s.externalStorageUsers }
+      for (const id of installed) {
+        const u = dropdowns[id]
+        if (!u) {
+          if (s.externalStorages.includes(id)) externalStorages.push(id)
+          continue
+        }
+        const state = toState(u)
+        if (state.enabled) externalStorages.push(id)
+        externalStorageUsers[id] = state.users
+      }
+      return {
+        ...s,
+        externalStorages,
+        externalStorageUsers,
+        sharedVolumeUsers: { ...s.sharedVolumeUsers, ...volumeUserChanges },
+      }
+    })
   },
 )

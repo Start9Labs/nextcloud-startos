@@ -28,7 +28,8 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
     // touches them, and the source service backs up its own data. Only the
     // external-mount config + filecache index travel in the pg_dump, so the
     // mount re-links automatically on restore. Do NOT add the mount path (or
-    // a blanket addVolume('nextcloud')) to this backup set.
+    // a blanket addVolume('nextcloud')) to this backup set. Shared volumes,
+    // under /mnt/volumes, are StartOS backup items of their own.
     .addVolume('main')
     .addSync({
       dataPath: '/media/startos/volumes/nextcloud/data/',
