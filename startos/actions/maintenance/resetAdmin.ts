@@ -13,7 +13,14 @@ export const inputSpec = InputSpec.of({
       'list-admin-users',
       (subc) =>
         subc.execFail(
-          ['php', 'occ', 'group:list', 'admin', '--limit=1000', '--output=json'],
+          [
+            'php',
+            'occ',
+            'group:list',
+            'admin',
+            '--limit=1000',
+            '--output=json',
+          ],
           { user: 'www-data' },
         ),
     )
