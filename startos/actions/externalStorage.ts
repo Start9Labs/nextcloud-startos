@@ -7,13 +7,12 @@ import {
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import { nextcloudMount } from '../utils'
+import { nextcloudMount, userIdOptions } from '../utils'
 
 const { InputSpec, Value, Variants } = sdk
 
-// Live Nextcloud user list (uid -> display name). Reads via occ, so the action
-// is only-running (like Reset Admin Password).
-async function listUsers(effects: T.Effects): Promise<Record<string, string>> {
+// The user list is read live, so the action is only-running.
+async function listUserIds(effects: T.Effects): Promise<string[]> {
   const res = await sdk.SubContainer.withTemp(
     effects,
     { imageId: 'nextcloud' },
@@ -25,7 +24,8 @@ async function listUsers(effects: T.Effects): Promise<Record<string, string>> {
         { user: 'www-data' },
       ),
   )
-  return JSON.parse(res.stdout as string) as Record<string, string>
+  const users = JSON.parse(res.stdout.toString()) as Record<string, string>
+  return Object.keys(users)
 }
 
 const allUsers = {
@@ -40,7 +40,7 @@ const specificUsers = {
       description: null,
       default: [],
       minLength: 1,
-      values: await listUsers(effects),
+      values: userIdOptions(await listUserIds(effects)),
     })),
   }),
 }

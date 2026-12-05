@@ -184,7 +184,7 @@ Either mode does nothing until the Talk app itself is installed from the Nextclo
 
 ### External Storage
 
-Surfaces files from another StartOS service or a shared volume through Nextcloud's built-in External Storage app.
+Surfaces files from another StartOS service or a shared volume through Nextcloud's built-in External Storage app. The user picker lists Nextcloud usernames, not display names.
 
 - **What it changes:** the selection in `store.json`; through it the package's dependency, the container mount, and Nextcloud's own `files_external` entries, which the `external-storage` oneshot reconciles on the next start.
 - **Cost:** seconds, then a restart.
@@ -226,7 +226,7 @@ The wait is a subscription, not a poll. It runs no commands, cannot fail, and re
 
 ### Maintenance — Reset Admin Password, Disable Maintenance Mode, Disable Non-default Apps, Scan Files, Repair
 
-- **Reset Admin Password** generates a new password for a chosen admin account and shows it once. Only while running; the account list is read live, and holds only members of Nextcloud's `admin` group. It carries a warning, so StartOS asks for confirmation first — it replaces on invocation rather than revealing the current password, and signs that user out.
+- **Reset Admin Password** generates a new password for a chosen admin account and shows it once. Only while running; the picker lists the usernames of current members of Nextcloud's `admin` group. It carries a warning, so StartOS asks for confirmation first — it replaces on invocation rather than revealing the current password, and signs that user out.
 - **Disable Maintenance Mode** clears a stuck maintenance flag. Only while running. **Wait first** — brief maintenance mode after an update or a restart is normal, and Post-Update Maintenance and Repair hold it for their whole run. This is for when it has outlasted those, or when their health check has shown _no output_ for over an hour. It carries a warning, so StartOS asks for confirmation first: it ends maintenance mode even under an update that is still running.
 - **Disable Non-default Apps** turns off every enabled app that Nextcloud does not ship, preserving the bundled set plus Calendar and Contacts. It is the recovery for an app that has made the UI return an Internal Server Error. Apps are disabled one at a time, and the result lists any that could not be — a fataling app is exactly what this action targets, so its own failure must not hide what did get disabled. Only while running, and **stable apps must be re-enabled individually afterwards.**
 - **Scan Files** rebuilds the file-cache index, which is what makes files added outside Nextcloud — over WebDAV's back door, rsync, or an external-storage mount — appear with correct sizes and turn up in search.

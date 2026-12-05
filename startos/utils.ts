@@ -75,6 +75,10 @@ export async function readEnabledApps(
   }
 }
 
+// StartOS resolves selections by label.
+export const userIdOptions = (ids: readonly string[]) =>
+  Object.fromEntries(ids.map((id) => [id, id]))
+
 // Nextcloud Talk's app id, which is also its directory name. Talk is installed
 // by the user from the Nextcloud app store.
 export const TALK_APP = 'spreed'
