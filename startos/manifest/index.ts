@@ -10,7 +10,7 @@ export const manifest = setupManifest({
   marketingUrl: 'https://nextcloud.com/',
   donationUrl: null,
   description: { short, long },
-  volumes: ['nextcloud', 'main', 'db'],
+  volumes: ['main', 'nextcloud', 'db'],
   sharedVolumes: true,
   images: {
     postgres: {
