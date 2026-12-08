@@ -147,7 +147,7 @@ export async function readDependencySecret(
 }
 
 export const nextcloudMount = sdk.Mounts.of().mountVolume({
-  volumeId: 'nextcloud',
+  volume: sdk.volumes.nextcloud,
   mountpoint: NEXTCLOUD_PATH,
   readonly: false,
   subpath: null,
@@ -245,7 +245,7 @@ export function getPostgresSub(effects: T.Effects) {
     effects,
     { imageId: 'postgres' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'db',
+      volume: sdk.volumes.db,
       mountpoint: POSTGRES_PATH,
       readonly: false,
       subpath: null,
