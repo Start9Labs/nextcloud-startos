@@ -1,45 +1,36 @@
 import { i18n } from '../../i18n'
 import { sdk } from '../../sdk'
-import { getRandomPassword, nextcloudMount } from '../../utils'
+import { getRandomPassword, nextcloudMount, userIdOptions } from '../../utils'
 
 const { InputSpec, Value } = sdk
 
 export const inputSpec = InputSpec.of({
   user: Value.dynamicSelect(async ({ effects }) => {
-    const admins = await sdk.SubContainer.withTemp(
+    const res = await sdk.SubContainer.withTemp(
       effects,
       { imageId: 'nextcloud' },
       nextcloudMount,
       'list-admin-users',
-      async (subc) => {
-        const occJson = async (args: string[]) =>
-          JSON.parse(
-            (
-              await subc.execFail(['php', 'occ', ...args, '--output=json'], {
-                user: 'www-data',
-              })
-            ).stdout.toString(),
-          )
-        // `group:list <search>` matches by substring, so pick the `admin` group itself.
-        const groups: Record<string, string[]> = await occJson([
-          'group:list',
-          'admin',
-          '--limit=1000',
-        ])
-        const users: Record<string, string> = await occJson([
-          'user:list',
-          '--limit=1000',
-        ])
-        return Object.fromEntries(
-          (groups.admin ?? []).map((uid) => [uid, users[uid] ?? uid]),
-        )
-      },
+      (subc) =>
+        subc.execFail(
+          [
+            'php',
+            'occ',
+            'group:list',
+            'admin',
+            '--limit=1000',
+            '--output=json',
+          ],
+          { user: 'www-data' },
+        ),
     )
+    const groups = JSON.parse(res.stdout.toString()) as Record<string, string[]>
 
     return {
       name: i18n('Admin User'),
       default: null,
-      values: admins,
+      // `group:list` matches by substring.
+      values: userIdOptions(groups.admin ?? []),
     }
   }),
 })

@@ -11,6 +11,7 @@ export const manifest = setupManifest({
   donationUrl: null,
   description: { short, long },
   volumes: ['main', 'nextcloud', 'db'],
+  sharedVolumes: true,
   images: {
     postgres: {
       source: {

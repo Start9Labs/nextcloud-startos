@@ -75,6 +75,10 @@ export async function readEnabledApps(
   }
 }
 
+// StartOS resolves selections by label.
+export const userIdOptions = (ids: readonly string[]) =>
+  Object.fromEntries(ids.map((id) => [id, id]))
+
 // Nextcloud Talk's app id, which is also its directory name. Talk is installed
 // by the user from the Nextcloud app store.
 export const TALK_APP = 'spreed'
@@ -143,7 +147,7 @@ export async function readDependencySecret(
 }
 
 export const nextcloudMount = sdk.Mounts.of().mountVolume({
-  volumeId: 'nextcloud',
+  volume: sdk.volumes.nextcloud,
   mountpoint: NEXTCLOUD_PATH,
   readonly: false,
   subpath: null,
@@ -241,7 +245,7 @@ export function getPostgresSub(effects: T.Effects) {
     effects,
     { imageId: 'postgres' },
     sdk.Mounts.of().mountVolume({
-      volumeId: 'db',
+      volume: sdk.volumes.db,
       mountpoint: POSTGRES_PATH,
       readonly: false,
       subpath: null,

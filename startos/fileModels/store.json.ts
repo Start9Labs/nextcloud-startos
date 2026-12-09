@@ -45,13 +45,19 @@ const shape = z.looseObject({
     .record(z.string(), z.array(z.string()))
     .catch({})
     .default({}),
-  // ACTUAL state: an opaque signature of the last successfully-applied config
-  // (selected sources + applicable users + discovered drives). The reconcile
-  // oneshot compares it to the desired signature and only does occ work when
-  // they differ, then writes the new signature. Read NON-reactively (`.once()`)
-  // in setupMain — like
-  // `actions.completed`, so the oneshot's write never triggers a chain rebuild.
-  // A plain string so FileHelper.merge replaces it wholesale.
+  // Shared volume id -> the Nextcloud users its folder is available to. Empty or
+  // absent means all users. DESIRED state: written by the `external-storage`
+  // action, read reactively in setupMain.
+  sharedVolumeUsers: z
+    .record(z.string(), z.array(z.string()))
+    .catch({})
+    .default({}),
+  // Package-assigned Files folders by volume id, including an interrupted rename.
+  sharedVolumeFolders: z
+    .record(z.string(), z.array(z.string()))
+    .catch({})
+    .default({}),
+  // Last applied external-storage signature, or 'pending' during reconciliation.
   externalStoragesConfigured: z.string().catch('').default(''),
   // How Talk calls connect: peer to peer, relayed through the Coturn package,
   // or through the High-Performance Backend package. DESIRED state: written by

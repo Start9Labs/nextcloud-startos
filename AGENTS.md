@@ -40,3 +40,4 @@ verified, tried, and decided belongs in the commit message and the PR body.
 - **Edit `startos/fileModels/php.pegjs` and run `npm run regen-parser`; never edit `php-parser.js` by hand.** The build does not read the grammar, so a skipped regeneration still builds and ships the old parser.
 - **Add an external-storage source as an entry in `startos/externalStorage.ts`, a typed `mountDependency` in `main.ts` and a dependency in `startos/dependencies.ts`**: the action and the reconcile pick up everything else from that registry.
 - **Re-read `/entrypoint.sh` when bumping the image**: install and upgrade progress phases key off its log lines, and a reworded line fails nothing.
+- **Use the id-based `sharedVolumeDataDir` for Nextcloud's Local storage**, not the StartOS mount path: a volume name is reusable.
