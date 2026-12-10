@@ -306,7 +306,7 @@ Mixed, and each half is scoped deliberately.
 
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump, authenticating with the `dbpassword` read out of `config.php`.
 - **`main` is copied wholesale** — `store.json`.
-- **Three subpaths of `nextcloud` are synced**: `data/` (user files), `config/` (`config.php`), and `custom_apps/` (apps you installed). The rest of the volume — Nextcloud's own code and its built-in `apps/` — is not, because it comes from the image.
+- **Three subpaths of `nextcloud` are synced**: `data/` (user files and app data, except the root-level log files `nextcloud.log` and `nextcloud.log.1`), `config/` (`config.php`), and `custom_apps/` (apps you installed). The rest of the volume — Nextcloud's own code and its built-in `apps/` — is not, because it comes from the image.
 - **External-storage sources are deliberately excluded.** Their files live on the source service's volume, mounted in from outside the synced paths, and that service backs up its own data. Only the mount's configuration and its filecache index travel in the dump, which is enough for the mount to re-link itself on restore.
 - **Shared volumes are excluded too.** Each is a StartOS backup item of its own, and the backup runs with shared mounts disabled. A volume restored from a backup is a new volume, with a new id and no grants: give Nextcloud access to it again, and it appears as a new folder.
 

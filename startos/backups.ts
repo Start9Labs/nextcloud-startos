@@ -34,6 +34,10 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
     .addSync({
       dataPath: '/media/startos/volumes/nextcloud/data/',
       backupPath: '/media/startos/backup/volumes/nextcloud/data/',
+      backupOptions: {
+        // Preserve user homes even when named nextcloud.log.1.
+        exclude: ['+ /nextcloud.log*/', '/nextcloud.log', '/nextcloud.log.1'],
+      },
     })
     .addSync({
       dataPath: '/media/startos/volumes/nextcloud/config/',
