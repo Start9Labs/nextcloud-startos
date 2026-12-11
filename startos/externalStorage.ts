@@ -198,18 +198,23 @@ export function sharedVolumeId(m: ExternalMountRow): string | null {
   return id && !id.includes('/') ? id : null
 }
 
+/** Whether a Files folder is a registered source's own or one of its drives'. */
+const isSourceFolder = (folder: string) =>
+  Object.values(externalStorageMeta).some(
+    (meta) =>
+      folder === meta.ncMountPoint ||
+      (meta.drives && folder.startsWith(driveMountPointPrefix(meta))),
+  )
+
 export function sharedVolumeFolder(
   name: string,
   occupied: ReadonlySet<string>,
 ): string {
   const label = name.normalize().replace(/[\\\x00-\x1f]/g, '-')
   const preferred = `/${label}`
-  const reserved = Object.values(externalStorageMeta).some(
-    (meta) =>
-      preferred === meta.ncMountPoint ||
-      (meta.drives && preferred.startsWith(driveMountPointPrefix(meta))),
-  )
-  const base = reserved ? `/Shared Volume - ${label}` : preferred
+  const base = isSourceFolder(preferred)
+    ? `/Shared Volume - ${label}`
+    : preferred
   let folder = base
   for (let n = 2; occupied.has(folder); n++) folder = `${base} (${n})`
   return folder
@@ -225,4 +230,58 @@ export type SharedVolumeEntry = {
   readonly: boolean
   /** Nextcloud users the folder is available to; empty means all users. */
   users: string[]
+}
+
+/** A subfolder of a source surfaced as a Files folder of its own. */
+export type SubfolderMount = {
+  /** Relative to the source's `mountpoint`; a drive source's starts with the drive. */
+  path: string
+  /** The Files folder name, without the leading slash. */
+  name: string
+  /** Nextcloud users the folder is available to; empty means all users. */
+  users: string[]
+}
+
+/**
+ * The canonical form of a subfolder path, or null when it does not name a
+ * directory strictly below one of the source's drives (or below the root of a
+ * source without drives).
+ */
+export function normalizeSubfolderPath(
+  meta: ExternalStorageMeta,
+  path: string,
+): string | null {
+  const segments = path
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .split(/\/+/)
+  if (
+    segments.some(
+      (seg) =>
+        seg === '' || seg === '.' || seg === '..' || /[\x00-\x1f]/.test(seg),
+    )
+  )
+    return null
+  if (meta.drives && (segments.length < 2 || !isDrive(meta, segments[0])))
+    return null
+  return segments.join('/')
+}
+
+/** The directory a subfolder's `files_external` entry points at. */
+export const subfolderDataDir = (meta: ExternalStorageMeta, path: string) =>
+  `${meta.mountpoint}/${path}`
+
+/** The drive a normalized subfolder path lies on, or null for a source without drives. */
+export const subfolderDrive = (meta: ExternalStorageMeta, path: string) =>
+  meta.drives ? path.split('/')[0] : null
+
+/**
+ * The Files folder for a subfolder name, or null for a name that is not one
+ * folder or that a source's own folders reserve.
+ */
+export function subfolderMountPoint(name: string): string | null {
+  const label = name.normalize().trim()
+  if (!label || label.includes('/') || /[\\\x00-\x1f]/.test(label)) return null
+  const folder = `/${label}`
+  return isSourceFolder(folder) ? null : folder
 }

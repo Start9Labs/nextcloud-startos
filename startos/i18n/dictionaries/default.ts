@@ -247,6 +247,21 @@ const dict = {
   'The permissions change or rescan did not finish. Check the details before retrying; some file permissions may already have changed.': 210,
   'Updating permissions and rescanning the shared volume...': 211,
   'Another process is already scanning the selected shared volume.': 212,
+
+  // actions/externalStorage.ts (subfolders)
+  '${source} Subfolders': 213,
+  'Give a subfolder of ${source} a folder of its own in Nextcloud Files, with its own users. Applies only while ${source} is mounted above; its own folder still shows everything to the users chosen there.': 214,
+  Subfolder: 215,
+  'The path inside ${source}, starting with its location, such as Paperless/Staff A. A missing folder is created.': 216,
+  'The path inside ${source}, such as Paperless/Staff A. A missing folder is created.': 217,
+  'Folder Name': 218,
+  'The name of the folder in Nextcloud Files.': 219,
+  'Available To': 220,
+  '"${name}" cannot be used as a folder name': 221,
+  'Two subfolders use the folder name "${name}"': 222,
+  '"${path}" is not a folder inside a ${source} location': 223,
+  '"${path}" is not a folder inside ${source}': 224,
+  '"${path}" is listed twice': 225,
 } as const
 
 /**

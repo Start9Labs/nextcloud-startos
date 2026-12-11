@@ -8,6 +8,7 @@ import {
   LOCAL_STORAGE,
   OccMount,
   SharedVolumeEntry,
+  SubfolderMount,
   driveDataDir,
   driveMountPoint,
   driveOf,
@@ -19,6 +20,9 @@ import {
   sharedVolumeFolder,
   sharedVolumeId,
   sharedVolumePath,
+  subfolderDataDir,
+  subfolderDrive,
+  subfolderMountPoint,
 } from './externalStorage'
 import { configPhp } from './fileModels/config.php'
 import {
@@ -283,6 +287,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
     (await storeJson.read((s) => s.externalStorages).const(effects)) ?? []
   const users =
     (await storeJson.read((s) => s.externalStorageUsers).const(effects)) ?? {}
+  const subfolders =
+    (await storeJson.read((s) => s.externalStorageSubfolders).const(effects)) ??
+    {}
   const configured =
     (await storeJson.read().once())?.externalStoragesConfigured ?? ''
 
@@ -840,6 +847,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
               effects,
               sources,
               users,
+              subfolders,
               volumes,
               configured,
             )
@@ -1669,6 +1677,7 @@ async function reconcileExternalStorage(
   effects: T.Effects,
   desired: ExternalStorageSource[],
   usersBySource: Record<string, string[]>,
+  subfoldersBySource: Record<string, SubfolderMount[]>,
   volumes: SharedVolumeEntry[],
   configured: string,
 ): Promise<void> {
@@ -1709,6 +1718,24 @@ async function reconcileExternalStorage(
   const foundDrives = Object.fromEntries(
     enabled.flatMap((id) => (drives[id] ? [[id, drives[id]]] : [])),
   )
+  // A subfolder on a drive that is missing waits for the drive, which changes
+  // the signature when it appears.
+  const subfoldersFor = (id: ExternalStorageSource): SubfolderMount[] => {
+    const meta = externalStorageMeta[id]
+    return (subfoldersBySource[id] ?? [])
+      .filter((sub) => {
+        const drive = subfolderDrive(meta, sub.path)
+        return drive === null || !!drives[id]?.includes(drive)
+      })
+      .map((sub) => ({ ...sub, users: normalizeStorageUsers(sub.users) }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  }
+  const desiredSubfolders = Object.fromEntries(
+    enabled.flatMap((id) => {
+      const subs = subfoldersFor(id)
+      return subs.length ? [[id, subs]] : []
+    }),
+  )
   // `v` bumps whenever the applied semantics change, so an existing install
   // re-reconciles once on upgrade even if the selection itself is unchanged
   // (v2: fixed applicable-users handling — see applyApplicable).
@@ -1719,6 +1746,9 @@ async function reconcileExternalStorage(
     // Present only with a multi-drive source selected, so every other install
     // keeps the signature it already recorded.
     ...(Object.keys(foundDrives).length ? { drives: foundDrives } : {}),
+    ...(Object.keys(desiredSubfolders).length
+      ? { subfolders: desiredSubfolders }
+      : {}),
     ...(volumes.length ? { volumes } : {}),
   })
   // Treat a never-written signature ('') as "nothing selected" so a fresh
@@ -1896,6 +1926,96 @@ async function reconcileExternalStorage(
     return del.exitCode === 0
   }
 
+  const renameMount = async (mount: OccMount, folder: string) => {
+    const res = await occ([
+      'files_external:config',
+      String(mount.mount_id),
+      'mount_point',
+      folder,
+    ])
+    if (res.exitCode !== 0) {
+      console.error(
+        `external-storage: could not rename ${mount.mount_point}: ${res.stderr.toString()}`,
+      )
+    }
+    return res.exitCode === 0
+  }
+
+  const owned = new Set(
+    (await storeJson.read((s) => s.externalStorageSubfoldersOwned).once()) ??
+      [],
+  )
+  const recordOwned = () =>
+    storeJson.merge(effects, { externalStorageSubfoldersOwned: [...owned] })
+
+  // Ownership is recorded before an entry is created and dropped only once it
+  // is deleted, so an interrupted reconcile never orphans or adopts one.
+  const reconcileSubfolders = async (
+    id: ExternalStorageSource,
+    listed: OccMount[],
+  ): Promise<boolean> => {
+    const meta = externalStorageMeta[id]
+    const wanted = desired.includes(id) ? subfoldersFor(id) : []
+    const wantedDirs = new Set(
+      wanted.map((sub) => subfolderDataDir(meta, sub.path)),
+    )
+    let ok = true
+    for (const sub of wanted) {
+      if (abort.aborted) return false
+      const dataDir = subfolderDataDir(meta, sub.path)
+      const folder = subfolderMountPoint(sub.name)
+      if (!folder) {
+        console.error(`external-storage: invalid folder name "${sub.name}"`)
+        ok = false
+        continue
+      }
+      if (!owned.has(dataDir)) {
+        owned.add(dataDir)
+        await recordOwned()
+      }
+      const mkdir = await subc.exec(['mkdir', '-p', dataDir], {
+        user: 'www-data',
+      })
+      if (mkdir.exitCode !== 0) {
+        console.error(
+          `external-storage: could not create ${dataDir}: ${mkdir.stderr.toString()}`,
+        )
+        ok = false
+        continue
+      }
+      const mount = listed.find((m) => mountDataDir(m) === dataDir)
+      if (mount && mount.mount_point !== folder) {
+        if (!(await renameMount(mount, folder))) {
+          ok = false
+          continue
+        }
+      }
+      if (!(await ensureMount(mount, folder, dataDir, sub.users))) ok = false
+    }
+    const prefix = `${meta.mountpoint}/`
+    for (const m of listed) {
+      const dir = mountDataDir(m)
+      if (!dir?.startsWith(prefix) || !owned.has(dir) || wantedDirs.has(dir))
+        continue
+      if (await deleteMount(m)) {
+        owned.delete(dir)
+        await recordOwned()
+      } else {
+        ok = false
+      }
+    }
+    const listedDirs = new Set(listed.map(mountDataDir))
+    const gone = [...owned].filter(
+      (dir) =>
+        dir.startsWith(prefix) && !wantedDirs.has(dir) && !listedDirs.has(dir),
+    )
+    if (gone.length) {
+      for (const dir of gone) owned.delete(dir)
+      await recordOwned()
+    }
+    return ok
+  }
+
   // Walk every KNOWN source so removals are handled without remembering the
   // previous selection: selected → ensure + set applicable; unselected → delete.
   for (const id of EXTERNAL_STORAGE_SOURCES) {
@@ -1914,6 +2034,7 @@ async function reconcileExternalStorage(
         allOk = false
         continue
       }
+      if (!(await reconcileSubfolders(id, listed))) allOk = false
       if (!meta.drives) {
         const matched = listed.filter((m) => mountDataDir(m) === dataDir)
         if (selected) {
@@ -1962,20 +2083,7 @@ async function reconcileExternalStorage(
       listMounts,
       ensureMount,
       deleteMount,
-      async (mount, folder) => {
-        const res = await occ([
-          'files_external:config',
-          String(mount.mount_id),
-          'mount_point',
-          folder,
-        ])
-        if (res.exitCode !== 0) {
-          console.error(
-            `external-storage: could not rename ${mount.mount_point}: ${res.stderr.toString()}`,
-          )
-        }
-        return res.exitCode === 0
-      },
+      renameMount,
     ))
   )
     allOk = false

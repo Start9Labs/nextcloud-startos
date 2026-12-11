@@ -2,14 +2,18 @@ import { T } from '@start9labs/start-sdk'
 import {
   EXTERNAL_STORAGE_SOURCES,
   ExternalStorageSource,
+  SubfolderMount,
   externalStorageMeta,
+  normalizeStorageUsers,
+  normalizeSubfolderPath,
+  subfolderMountPoint,
 } from '../externalStorage'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 import { nextcloudMount, userIdOptions } from '../utils'
 
-const { InputSpec, Value, Variants } = sdk
+const { InputSpec, List, Value, Variants } = sdk
 
 // The user list is read live, so the action is only-running.
 async function listUserIds(effects: T.Effects): Promise<string[]> {
@@ -76,6 +80,54 @@ const volumeUnion = (name: string) =>
   })
 
 const volumeKey = (id: string) => `volume:${id}`
+const subfoldersKey = (id: ExternalStorageSource) => `${id}:subfolders`
+
+const subfolderList = (id: ExternalStorageSource) => {
+  const source = i18n(externalStorageMeta[id].label)
+  return Value.list(
+    List.obj(
+      {
+        name: i18n('${source} Subfolders', { source }),
+        description: i18n(
+          'Give a subfolder of ${source} a folder of its own in Nextcloud Files, with its own users. Applies only while ${source} is mounted above; its own folder still shows everything to the users chosen there.',
+          { source },
+        ),
+      },
+      {
+        displayAs: '{{name}}',
+        spec: InputSpec.of({
+          path: Value.text({
+            name: i18n('Subfolder'),
+            description: externalStorageMeta[id].drives
+              ? i18n(
+                  'The path inside ${source}, starting with its location, such as Paperless/Staff A. A missing folder is created.',
+                  { source },
+                )
+              : i18n(
+                  'The path inside ${source}, such as Paperless/Staff A. A missing folder is created.',
+                  { source },
+                ),
+            required: true,
+            default: null,
+          }),
+          name: Value.text({
+            name: i18n('Folder Name'),
+            description: i18n('The name of the folder in Nextcloud Files.'),
+            required: true,
+            default: null,
+          }),
+          access: Value.union({
+            name: i18n('Available To'),
+            default: 'specific',
+            variants: Variants.of({ all: allUsers, specific: specificUsers }),
+          }),
+        }),
+      },
+    ),
+  )
+}
+
+type SubfolderInput = { path: string; name: string; access: UnionVal }
 
 // The union value <-> stored (enabled + users) translation.
 type UnionVal =
@@ -129,7 +181,10 @@ export const externalStorage = sdk.Action.withInput(
     const volumes = await sdk.getSharedVolumes(effects).once()
     return InputSpec.of({
       ...Object.fromEntries(
-        ids.map((id) => [id, sourceUnion(i18n(externalStorageMeta[id].label))]),
+        ids.flatMap((id) => [
+          [id, sourceUnion(i18n(externalStorageMeta[id].label))],
+          [subfoldersKey(id), subfolderList(id)],
+        ]),
       ),
       ...Object.fromEntries(
         volumes.map((v) => [
@@ -150,9 +205,25 @@ export const externalStorage = sdk.Action.withInput(
     const volumes = await sdk.getSharedVolumes(effects).once()
     const volumeUsers =
       (await storeJson.read((s) => s.sharedVolumeUsers).const(effects)) ?? {}
+    const subfolders =
+      (await storeJson
+        .read((s) => s.externalStorageSubfolders)
+        .const(effects)) ?? {}
     return {
       ...Object.fromEntries(
-        ids.map((id) => [id, toUnion(sources.includes(id), users[id] ?? [])]),
+        ids.flatMap((id) => [
+          [id, toUnion(sources.includes(id), users[id] ?? [])],
+          [
+            subfoldersKey(id),
+            (subfolders[id] ?? []).map(
+              (sub): SubfolderInput => ({
+                path: sub.path,
+                name: sub.name,
+                access: toUnion(true, sub.users),
+              }),
+            ),
+          ],
+        ]),
       ),
       ...Object.fromEntries(
         volumes.map((v) => [
@@ -166,7 +237,65 @@ export const externalStorage = sdk.Action.withInput(
   // persistence
   async ({ effects, input }) => {
     const dropdowns = input as Record<string, UnionVal | undefined>
+    const lists = input as Record<string, SubfolderInput[] | undefined>
     const installed = await installedSources(effects)
+    const subfolderChanges: Partial<
+      Record<ExternalStorageSource, SubfolderMount[]>
+    > = {}
+    const folders = new Set<string>()
+    const current =
+      (await storeJson.read((s) => s.externalStorageSubfolders).once()) ?? {}
+    for (const id of EXTERNAL_STORAGE_SOURCES) {
+      const items = installed.includes(id)
+        ? lists[subfoldersKey(id)]
+        : undefined
+      for (const sub of items ?? current[id] ?? []) {
+        const folder = subfolderMountPoint(sub.name)
+        if (!folder) {
+          throw new Error(
+            i18n('"${name}" cannot be used as a folder name', {
+              name: sub.name,
+            }),
+          )
+        }
+        if (folders.has(folder)) {
+          throw new Error(
+            i18n('Two subfolders use the folder name "${name}"', {
+              name: sub.name,
+            }),
+          )
+        }
+        folders.add(folder)
+      }
+      if (!items) continue
+      const meta = externalStorageMeta[id]
+      const paths = new Set<string>()
+      subfolderChanges[id] = items.map((sub) => {
+        const path = normalizeSubfolderPath(meta, sub.path)
+        if (!path) {
+          throw new Error(
+            meta.drives
+              ? i18n('"${path}" is not a folder inside a ${source} location', {
+                  path: sub.path,
+                  source: i18n(meta.label),
+                })
+              : i18n('"${path}" is not a folder inside ${source}', {
+                  path: sub.path,
+                  source: i18n(meta.label),
+                }),
+          )
+        }
+        if (paths.has(path)) {
+          throw new Error(i18n('"${path}" is listed twice', { path: sub.path }))
+        }
+        paths.add(path)
+        return {
+          path,
+          name: sub.name.normalize().trim(),
+          users: normalizeStorageUsers(toState(sub.access).users),
+        }
+      })
+    }
     const volumeUserChanges: Record<string, string[]> = {}
     for (const { id } of await sdk.getSharedVolumes(effects).once()) {
       const u = dropdowns[volumeKey(id)]
@@ -192,6 +321,10 @@ export const externalStorage = sdk.Action.withInput(
         ...s,
         externalStorages,
         externalStorageUsers,
+        externalStorageSubfolders: {
+          ...s.externalStorageSubfolders,
+          ...subfolderChanges,
+        },
         sharedVolumeUsers: { ...s.sharedVolumeUsers, ...volumeUserChanges },
       }
     })

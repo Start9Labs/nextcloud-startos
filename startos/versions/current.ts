@@ -1,18 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '35.0.4:2',
+  version: '35.0.4:3',
   releaseNotes: {
     en_US:
-      'New Fix Shared Volume Permissions action for local or attached-drive shared volumes whose files Nextcloud lists but cannot open. It widens file permissions and rescans the volume after a restart.',
+      'The External Storage action can now give a subfolder of NextExplorer or FileBrowser Quantum a folder of its own in Nextcloud Files, available only to the users you pick.',
     es_ES:
-      'Nueva acción Corregir permisos del volumen compartido para volúmenes locales o de unidades conectadas cuyos archivos Nextcloud muestra pero no puede abrir. Amplía los permisos de archivos y vuelve a escanear el volumen tras reiniciar.',
+      'La acción Almacenamiento externo ahora puede dar a una subcarpeta de NextExplorer o FileBrowser Quantum una carpeta propia en Nextcloud Archivos, disponible solo para los usuarios que elijas.',
     de_DE:
-      'Neue Aktion Berechtigungen des geteilten Volumes korrigieren für Volumes auf dem Server oder einem angeschlossenen Laufwerk, deren Dateien Nextcloud anzeigt, aber nicht öffnen kann. Sie erweitert die Dateiberechtigungen und scannt das Volume nach einem Neustart erneut.',
+      'Die Aktion Externer Speicher kann jetzt einem Unterordner von NextExplorer oder FileBrowser Quantum einen eigenen Ordner in Nextcloud Dateien geben, der nur für die von Ihnen gewählten Benutzer verfügbar ist.',
     pl_PL:
-      'Nowa akcja Napraw uprawnienia woluminu współdzielonego dla woluminów lokalnych lub na podłączonych dyskach, których pliki Nextcloud wyświetla, ale nie może ich otworzyć. Rozszerza uprawnienia plików i ponownie skanuje wolumin po restarcie.',
+      'Akcja Magazyn zewnętrzny może teraz nadać podfolderowi NextExplorer lub FileBrowser Quantum osobny folder w Nextcloud Pliki, dostępny tylko dla wybranych użytkowników.',
     fr_FR:
-      'Nouvelle action Corriger les permissions du volume partagé pour les volumes locaux ou sur un disque connecté dont Nextcloud affiche les fichiers sans pouvoir les ouvrir. Elle élargit les permissions des fichiers et réanalyse le volume après un redémarrage.',
+      "L'action Stockage externe peut désormais donner à un sous-dossier de NextExplorer ou de FileBrowser Quantum un dossier à part dans Nextcloud Fichiers, disponible uniquement pour les utilisateurs choisis.",
   },
   migrations: {
     up: async () => {},
