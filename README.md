@@ -311,9 +311,11 @@ Mixed, and each half is scoped deliberately.
 - **External-storage sources are deliberately excluded.** Their files live on the source service's volume, mounted in from outside the synced paths, and that service backs up its own data. Only the mount's configuration and its filecache index travel in the dump, which is enough for the mount to re-link itself on restore.
 - **Shared volumes are excluded too.** Each is a StartOS backup item of its own, and the backup runs with shared mounts disabled. A volume restored from a backup is a new volume, with a new id and no grants: give Nextcloud access to it again, and it appears as a new folder.
 
-**Restore is complete** for everything Nextcloud owns — files, accounts, shares, and installed apps all return. Thumbnails do not: init clears the restored database's preview rows (`oc_previews`, `oc_preview_versions`, and the preview cache's `oc_filecache` entries), and Nextcloud regenerates each thumbnail on demand. If the restored server publishes different addresses, `trusted_domains` is rebuilt from the live ones on the first start rather than carried over.
+**Restore is complete** for everything Nextcloud owns — files, accounts, shares, and installed apps all return. The local thumbnail cache does not: restore init clears metadata for the previews omitted from the local data volume, and Nextcloud regenerates those thumbnails on demand. It leaves object-store preview metadata untouched. If the restored server publishes different addresses, `trusted_domains` is rebuilt from the live ones on the first start rather than carried over.
 
 ## Limitations and Differences
+
+The package supports local primary storage, not primary object storage. Nextcloud's External Storage mounts are separate from primary storage.
 
 1. **The package re-asserts the settings it enforces in `config.php`.** A hand edit to one of the enforced keys listed above is overwritten — or, for `overwriteprotocol`, removed — the next time the package writes the file. Every other key, modelled or not, keeps whatever you set as long as the shape accepts it.
 2. **Nextcloud's in-app updater is disabled and its update server is unreachable by design.** Updates arrive as new StartOS package versions, and they run during init inside a snapshot so a failed one rolls back. `occ update:check` consequently reports nothing available, whatever upstream has released.

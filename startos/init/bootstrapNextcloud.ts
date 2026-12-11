@@ -112,11 +112,18 @@ export const bootstrapNextcloud = sdk.setupOnInit(
         actions: { pending: { postUpdate: Date.now() } },
       })
     } else if (kind === 'restore') {
-      const instanceid = (await configPhp.read().once())?.instanceid
-      if (typeof instanceid !== 'string' || !/^\w+$/.test(instanceid))
-        throw new Error('No instanceid found in config.php')
+      const config = await configPhp.read().once()
+      const instanceId = config?.instanceid
+      if (
+        !config ||
+        typeof instanceId !== 'string' ||
+        !/^\w+$/.test(instanceId)
+      ) {
+        throw new Error('No valid instanceid found in config.php')
+      }
+      const { datadirectory, dbtableprefix: prefix } = config
       const postgresSub = await getPostgresSub(effects)
-      // Backups omit the preview files, so drop the rows that point at them.
+      // Only the local preview cache is excluded from backups.
       await getPostgresDaemons(effects, postgresSub, getPostgresEnv())
         .addOneshot('clear-previews', {
           subcontainer: postgresSub,
@@ -130,8 +137,23 @@ export const bootstrapNextcloud = sdk.setupOnInit(
               '-v',
               'ON_ERROR_STOP=1',
               '-c',
-              `DO $$ BEGIN IF to_regclass('oc_previews') IS NOT NULL THEN TRUNCATE oc_previews, oc_preview_versions; END IF; END $$;
-DELETE FROM oc_filecache WHERE starts_with(path, 'appdata_${instanceid}/preview/') AND storage = (SELECT numeric_id FROM oc_storages WHERE id = 'local::/var/www/html/data/');`,
+              `DO $$ BEGIN
+  IF to_regclass('${prefix}previews') IS NOT NULL THEN
+    -- A location ID identifies a preview in primary object storage.
+    WITH removed AS (
+      DELETE FROM ${prefix}previews
+      WHERE location_id IS NULL
+      RETURNING version_id
+    )
+    DELETE FROM ${prefix}preview_versions AS versions
+    USING removed WHERE versions.id = removed.version_id;
+  END IF;
+END $$;
+DELETE FROM ${prefix}filecache
+WHERE starts_with(path, 'appdata_${instanceId}/preview/')
+  AND storage = (
+    SELECT numeric_id FROM ${prefix}storages WHERE id = 'local::${datadirectory}/'
+  );`,
             ],
             user: 'postgres',
           },
