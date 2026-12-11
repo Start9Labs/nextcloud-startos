@@ -131,7 +131,7 @@ export const bootstrapNextcloud = sdk.setupOnInit(
               'ON_ERROR_STOP=1',
               '-c',
               `DO $$ BEGIN IF to_regclass('oc_previews') IS NOT NULL THEN TRUNCATE oc_previews, oc_preview_versions; END IF; END $$;
-DELETE FROM oc_filecache WHERE starts_with(path, 'appdata_${instanceid}/preview/');`,
+DELETE FROM oc_filecache WHERE starts_with(path, 'appdata_${instanceid}/preview/') AND storage = (SELECT numeric_id FROM oc_storages WHERE id = 'local::/var/www/html/data/');`,
             ],
             user: 'postgres',
           },
