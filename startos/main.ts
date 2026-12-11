@@ -1169,7 +1169,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
           ? {
               ready: {
                 display: i18n('Preview Cleanup'),
-                fn: taskHealth('previewCleanup', i18n('Cleaning up previews...')),
+                fn: taskHealth(
+                  'previewCleanup',
+                  i18n('Cleaning up previews...'),
+                ),
               },
               requires: [] as const,
             }
@@ -1298,7 +1301,10 @@ async function recoverUpstreamUpgrade(
 ): Promise<TaskExit | null> {
   if (abort.aborted) return null
   const status = await subc
-    .exec(['php', 'occ', 'status', '--output=json'], { user: 'www-data', abort })
+    .exec(['php', 'occ', 'status', '--output=json'], {
+      user: 'www-data',
+      abort,
+    })
     .catch(() => null)
   const out = `${status?.stdout?.toString() ?? ''}\n${status?.stderr?.toString() ?? ''}`
   // Match both the JSON ("needsDbUpgrade":true) and human
@@ -1364,8 +1370,8 @@ async function usesLocalPreviewStorage(
       const { system } = JSON.parse(stdout.toString()) as {
         system: Record<string, unknown>
       }
-      return ![system.objectstore, system.objectstore_multibucket].some((store) =>
-        Array.isArray(store) ? store.length > 0 : Boolean(store),
+      return ![system.objectstore, system.objectstore_multibucket].some(
+        (store) => (Array.isArray(store) ? store.length > 0 : Boolean(store)),
       )
     } catch {}
   }
