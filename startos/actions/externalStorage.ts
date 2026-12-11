@@ -157,7 +157,10 @@ function parseSubfolders(
       const params = { path: sub.path, source: i18n(meta.label) }
       throw new Error(
         meta.drives
-          ? i18n('"${path}" is not a folder inside a ${source} location', params)
+          ? i18n(
+              '"${path}" is not a folder inside a ${source} location',
+              params,
+            )
           : i18n('"${path}" is not a folder inside ${source}', params),
       )
     }
@@ -249,8 +252,9 @@ export const externalStorage = sdk.Action.withInput(
     const volumeUsers =
       (await storeJson.read((s) => s.sharedVolumeUsers).const(effects)) ?? {}
     const subfolders =
-      (await storeJson.read((s) => s.externalStorageSubfolders).const(effects)) ??
-      {}
+      (await storeJson
+        .read((s) => s.externalStorageSubfolders)
+        .const(effects)) ?? {}
     return {
       ...Object.fromEntries(
         ids.flatMap((id) => [

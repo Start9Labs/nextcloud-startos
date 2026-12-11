@@ -268,12 +268,9 @@ export function normalizeSubfolderPath(
   return segments.join('/')
 }
 
-/** Subfolder entries must use the dependency view that refuses symlinks. */
-export const subfolderMountRoot = (id: ExternalStorageSource) =>
-  `/mnt/nextcloud-subfolders/${id}`
-
-export const subfolderDataDir = (id: ExternalStorageSource, path: string) =>
-  `${subfolderMountRoot(id)}/${path}`
+/** The directory a subfolder's `files_external` entry points at. */
+export const subfolderDataDir = (meta: ExternalStorageMeta, path: string) =>
+  `${meta.mountpoint}/${path}`
 
 /** The drive a normalized subfolder path lies on, or null for a source without drives. */
 export const subfolderDrive = (meta: ExternalStorageMeta, path: string) =>

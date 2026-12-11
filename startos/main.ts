@@ -24,7 +24,6 @@ import {
   sharedVolumePath,
   subfolderDataDir,
   subfolderDrive,
-  subfolderMountRoot,
 } from './externalStorage'
 import { configPhp } from './fileModels/config.php'
 import {
@@ -76,7 +75,6 @@ import {
   hpbTurnInterfaceId,
   hpbTurnSecretPath,
   listExternalMounts,
-  protectSubfolderView,
   TALK_SIGNALING_PATH,
   readDependencySecret,
   readEnabledApps,
@@ -497,22 +495,17 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   // Only files owned by UID 1000 map to www-data across these mounts.
   let mounts = nextcloudMount
-  const protectedViews = sources.filter((id) => subfolders[id]?.length)
   for (const id of sources) {
-    const mountpoints = [externalStorageMeta[id].mountpoint]
-    if (protectedViews.includes(id)) mountpoints.push(subfolderMountRoot(id))
-    for (const mountpoint of mountpoints) {
-      mounts = mounts.mountDependency<
-        typeof nextexplorerManifest | typeof filebrowserManifest
-      >({
-        dependencyId: id,
-        volumeId: 'data',
-        subpath: null,
-        mountpoint,
-        readonly: false,
-        idmap: [{ fromId: 1000, toId: 33 }],
-      })
-    }
+    mounts = mounts.mountDependency<
+      typeof nextexplorerManifest | typeof filebrowserManifest
+    >({
+      dependencyId: id,
+      volumeId: 'data',
+      subpath: null,
+      mountpoint: externalStorageMeta[id].mountpoint,
+      readonly: false,
+      idmap: [{ fromId: 1000, toId: 33 }],
+    })
   }
   const nextcloudSub = sdk.SubContainer.of(
     effects,
@@ -521,11 +514,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'nextcloud-sub',
   )
   const nextcloudRoot = await nextcloudSub.rootfs
-  for (const id of protectedViews) {
-    await protectSubfolderView(
-      await nextcloudSub.subpath(subfolderMountRoot(id)),
-    )
-  }
   const mountedVolumes: { id: string; name: string; mounted: boolean }[] = []
   for (const grant of grants) {
     mountedVolumes.push({
@@ -1730,7 +1718,7 @@ async function reconcileExternalStorage(
         return drive === null || found?.includes(drive)
       })
       .map(({ path, mountPoint, users }) => ({
-        dataDir: subfolderDataDir(id, path),
+        dataDir: subfolderDataDir(meta, path),
         mountPoint,
         users: normalizeStorageUsers(users),
       }))
@@ -1952,7 +1940,7 @@ async function reconcileExternalStorage(
   ): Promise<boolean> => {
     const wanted = desiredSubfolders[id] ?? []
     const wantedDirs = new Set(wanted.map(({ dataDir }) => dataDir))
-    const prefix = `${subfolderMountRoot(id)}/`
+    const prefix = `${externalStorageMeta[id].mountpoint}/`
     const retained = new Map<string, OccMount>()
     const occupiedDirs = new Set<string>()
     const occupiedFolders = new Set<string>()
@@ -1998,6 +1986,18 @@ async function reconcileExternalStorage(
       if (mkdir.exitCode !== 0) {
         console.error(
           `external-storage: could not create ${dataDir}: ${mkdir.stderr.toString()}`,
+        )
+        ok = false
+        continue
+      }
+      // Nextcloud's Local storage trusts the resolved root of its entry.
+      const real = await subc.exec(['realpath', '-e', dataDir], {
+        user: 'www-data',
+        abort,
+      })
+      if (real.exitCode !== 0 || real.stdout.toString().trim() !== dataDir) {
+        console.error(
+          `external-storage: refusing ${dataDir}, which resolves elsewhere: ${real.stdout.toString().trim()} ${real.stderr.toString()}`,
         )
         ok = false
         continue
