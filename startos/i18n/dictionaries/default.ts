@@ -232,6 +232,21 @@ const dict = {
   'Available: ${names}': 197,
   'read-only': 198,
   '- Available to all users: every Nextcloud user sees this shared volume in Files.\n- Available to specific users: only the users you pick see it.': 199,
+
+  // sharedVolumePermissions.ts
+  'Shared Volume': 200,
+  'Fix Shared Volume Permissions': 201,
+  'Widens file permissions on a local or attached-drive shared volume, then rescans it. Use this when Nextcloud lists files another service saved with private permissions but cannot open them.': 202,
+  'This restarts Nextcloud and permanently widens file permissions for other services with access to the volume. StartOS grants do not change.': 203,
+  'Grant Nextcloud read/write access to a local or attached-drive shared volume first': 204,
+  'Nextcloud needs read/write access to the selected local or attached-drive shared volume': 205,
+  '${name} is not available': 206,
+  'Shared volume permissions were updated and the volume was rescanned.': 207,
+  'Nextcloud has no External Storage entry for ${name}': 208,
+  'Shared Volume Permission Repair Failed': 209,
+  'The permissions change or rescan did not finish. Check the details before retrying; some file permissions may already have changed.': 210,
+  'Updating permissions and rescanning the shared volume...': 211,
+  'Another process is already scanning the selected shared volume.': 212,
 } as const
 
 /**

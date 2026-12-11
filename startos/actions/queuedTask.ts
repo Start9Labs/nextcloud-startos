@@ -1,9 +1,50 @@
 import { T } from '@start9labs/start-sdk'
-import { ActionId, isPending, storeJson } from '../fileModels/store.json'
+import {
+  ActionId,
+  OccTaskId,
+  PendingActions,
+  isPending,
+  storeJson,
+} from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 
 type Metadata = Parameters<typeof sdk.Action.withoutInput>[1]
+
+export async function queueTask<Id extends ActionId>(
+  effects: T.Effects,
+  taskId: Id,
+  request: NonNullable<PendingActions[Id]>,
+): Promise<T.ActionResult & { version: '1' }> {
+  const store = await storeJson.read().once()
+  if (
+    isPending(
+      store?.actions.pending ?? {},
+      store?.actions.completed ?? {},
+      taskId,
+    )
+  ) {
+    return {
+      version: '1',
+      title: i18n('Already in Progress'),
+      message: i18n('Action is already in progress.'),
+      result: null,
+    }
+  }
+
+  await storeJson.merge(effects, {
+    actions: { pending: { [taskId]: request } },
+  })
+
+  return {
+    version: '1',
+    title: i18n('In Progress'),
+    message: i18n(
+      'Service has been automatically restarted and a new health check created to monitor progress.',
+    ),
+    result: null,
+  }
+}
 
 /**
  * Build an action that queues a long-running `occ` task rather than running it
@@ -17,39 +58,12 @@ type Metadata = Parameters<typeof sdk.Action.withoutInput>[1]
  */
 export function queuedTaskAction(
   id: string,
-  taskId: ActionId,
+  taskId: OccTaskId,
   metadata: Metadata,
   precheck?: (effects: T.Effects) => Promise<void>,
 ) {
   return sdk.Action.withoutInput(id, metadata, async ({ effects }) => {
     if (precheck) await precheck(effects)
-
-    const store = await storeJson.read().once()
-    if (
-      isPending(
-        store?.actions.pending ?? {},
-        store?.actions.completed ?? {},
-        taskId,
-      )
-    ) {
-      return {
-        version: '1',
-        title: i18n('Already in Progress'),
-        message: i18n('Action is already in progress.'),
-        result: null,
-      }
-    }
-
-    const pending: Partial<Record<ActionId, number>> = { [taskId]: Date.now() }
-    await storeJson.merge(effects, { actions: { pending } })
-
-    return {
-      version: '1',
-      title: i18n('In Progress'),
-      message: i18n(
-        'Service has been automatically restarted and a new health check created to monitor progress.',
-      ),
-      result: null,
-    }
+    return queueTask(effects, taskId, Date.now())
   })
 }

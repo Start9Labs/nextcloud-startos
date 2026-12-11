@@ -11,6 +11,7 @@ import { resetAdmin } from './maintenance/resetAdmin'
 import { scanFiles } from './maintenance/scanFiles'
 import { setConfig } from './setConfig'
 import { setOfficeSuite } from './setOfficeSuite'
+import { sharedVolumePermissions } from './maintenance/sharedVolumePermissions'
 
 export const actions = sdk.Actions.of()
   .addAction(setConfig)
@@ -20,6 +21,7 @@ export const actions = sdk.Actions.of()
   .addAction(disableMaintenanceMode)
   .addAction(disableUnstableApps)
   .addAction(scanFiles)
+  .addAction(sharedVolumePermissions)
   .addAction(repair)
   .addAction(downloadModels)
   .addAction(indexMemories)

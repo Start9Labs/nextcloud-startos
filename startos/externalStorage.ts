@@ -144,6 +144,14 @@ export type ExternalMountRow = {
   configuration?: { datadir?: string }
 }
 
+export type OccMount = ExternalMountRow & {
+  mount_id: number | string
+  mount_point: string
+  applicable_users?: string[]
+  applicable_groups?: string[]
+  options?: Record<string, unknown>
+}
+
 export const LOCAL_STORAGE = '\\OC\\Files\\Storage\\Local'
 
 /** The local data directory without a trailing slash, or null for other backends. */

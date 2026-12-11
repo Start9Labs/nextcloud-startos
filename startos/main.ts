@@ -1,12 +1,12 @@
 import { manifest as filebrowserManifest } from 'filebrowser-quantum-startos/startos/manifest'
 import { manifest as nextexplorerManifest } from 'nextexplorer-startos/startos/manifest'
 import { T } from '@start9labs/start-sdk'
+import { requireVolumeForPermissionRepair } from './actions/maintenance/sharedVolumePermissions'
 import {
   EXTERNAL_STORAGE_SOURCES,
-  ExternalMountRow,
   ExternalStorageSource,
   LOCAL_STORAGE,
-  SHARED_VOLUME_DATA_DIR,
+  OccMount,
   SharedVolumeEntry,
   driveDataDir,
   driveMountPoint,
@@ -24,13 +24,15 @@ import { configPhp } from './fileModels/config.php'
 import {
   ACTION_IDS,
   ActionId,
+  OccTaskId,
+  PendingActions,
   isPending,
   storeJson,
 } from './fileModels/store.json'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
   appliedOfficeSuite,
@@ -67,12 +69,14 @@ import {
   hpbTurnHostId,
   hpbTurnInterfaceId,
   hpbTurnSecretPath,
+  listExternalMounts,
   TALK_SIGNALING_PATH,
   readDependencySecret,
   readEnabledApps,
   nextcloudMount,
   TALK_APP,
   uiPort,
+  mountSharedVolume,
 } from './utils'
 
 // Nextcloud leaves both out of `occ upgrade` and nags in admin settings until they run.
@@ -82,7 +86,7 @@ const DEFERRED_UPGRADE_STEPS = [
 ]
 
 // Run in order; the first failure ends the task.
-const OCC_ARGS: Record<ActionId, string[][]> = {
+const OCC_ARGS: Record<OccTaskId, string[][]> = {
   postUpdate: DEFERRED_UPGRADE_STEPS,
   downloadModels: [['recognize:download-models']],
   indexMemories: [['memories:index']],
@@ -99,6 +103,11 @@ const OCC_ARGS: Record<ActionId, string[][]> = {
 const LOG_TAIL_LINES = 60
 
 type TaskProgress = { command: string; step: string | null; lastOutput: number }
+type TaskExit = {
+  code: number | null
+  signal: NodeJS.Signals | null
+  tail: string
+}
 const taskProgress = new Map<ActionId, TaskProgress>()
 const QUIET_NOTICE_MS = 10 * 60_000
 
@@ -193,6 +202,20 @@ const TASK_NOTICE: Record<
       ),
     },
   },
+  sharedVolumePermissions: {
+    ok: {
+      title: i18n('Fix Shared Volume Permissions'),
+      message: i18n(
+        'Shared volume permissions were updated and the volume was rescanned.',
+      ),
+    },
+    failed: {
+      title: i18n('Shared Volume Permission Repair Failed'),
+      message: i18n(
+        'The permissions change or rescan did not finish. Check the details before retrying; some file permissions may already have changed.',
+      ),
+    },
+  },
 }
 
 export const main = sdk.setupMain(async ({ effects }) => {
@@ -248,9 +271,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // queued task gets picked up immediately.
   const pending =
     (await storeJson.read((s) => s.actions.pending).const(effects)) ?? {}
-  // Snapshot completed timestamps non-reactively. The oneshot updates this
-  // file as it finishes each task, but we don't want those writes to rebuild
-  // the chain — re-reading inside the loop keeps our view current.
+  // Completion does not rebuild the chain.
   const completed = (await storeJson.read().once())?.actions.completed ?? {}
 
   // External Storage: DESIRED sources read reactively (selecting/clearing the
@@ -500,24 +521,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'nextcloud-sub',
   )
   const nextcloudRoot = await nextcloudSub.rootfs
-  const mountedVolumes: { name: string; mounted: boolean }[] = []
-  if (grants.length) {
-    await mkdir(`${nextcloudRoot}${SHARED_VOLUME_DATA_DIR}`, {
-      recursive: true,
+  const mountedVolumes: { id: string; name: string; mounted: boolean }[] = []
+  for (const grant of grants) {
+    mountedVolumes.push({
+      id: grant.id,
+      name: grant.name,
+      mounted: await mountSharedVolume(nextcloudSub, grant),
     })
-  }
-  for (const { id, name, readonly } of grants) {
-    const mountpoint = sharedVolumePath(name)
-    const outcome = await nextcloudSub.tryMountSharedVolume({
-      id,
-      mountpoint,
-      readonly,
-    })
-    const mounted = outcome.kind === 'mounted'
-    const link = `${nextcloudRoot}${sharedVolumeDataDir(id)}`
-    await rm(link, { force: true })
-    if (mounted) await symlink(mountpoint, link)
-    mountedVolumes.push({ name, mounted })
   }
   const volumeNames = (mounted: boolean) =>
     mountedVolumes
@@ -774,11 +784,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
                   .catch(() => null)
               } else {
                 await notifyFailed(
-                  logDetails(
-                    i18n('Update Could Not Be Completed'),
-                    result,
-                    result.tail,
-                  ),
+                  logDetails(i18n('Update Could Not Be Completed'), result),
                 )
               }
               return null
@@ -801,16 +807,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
         subcontainer: nextcloudSub,
         exec: {
           fn: async (subc, abort) => {
-            // Walk pending in declared order. Each successful runOcc writes a
-            // `completed[id]` timestamp into store.json. Chain rebuild on
-            // completion is suppressed by the mapped subscription — it's the
-            // pending bag, not completed, that's watched.
-            const localCompleted = { ...completed }
             for (const id of ACTION_IDS) {
               if (abort.aborted) break
-              if (!isPending(pending, localCompleted, id)) continue
-              const ts = await runOcc(subc, abort, effects, id)
-              if (ts != null) localCompleted[id] = ts
+              if (id === 'sharedVolumePermissions' || pending[id] == null)
+                continue
+              await runQueuedTask(effects, abort, pending, id, (progress) =>
+                runOcc(subc, abort, OCC_ARGS[id], progress),
+              )
             }
             return null
           },
@@ -844,6 +847,35 @@ export const main = sdk.setupMain(async ({ effects }) => {
           },
         },
         requires: ['nextcloud', 'finish-upgrade', 'long-running-tasks'],
+      })
+      .addOneshot('shared-volume-permission-repair', {
+        subcontainer: nextcloudSub,
+        exec: {
+          fn: async (subc, abort) => {
+            const request = pending.sharedVolumePermissions
+            if (!request) return null
+            const mounted = mountedVolumes.find(
+              (v) => v.id === request.volumeId && v.mounted,
+            )
+            await runQueuedTask(
+              effects,
+              abort,
+              pending,
+              'sharedVolumePermissions',
+              (progress) =>
+                runSharedVolumePermissionRepair(
+                  subc,
+                  effects,
+                  abort,
+                  request.volumeId,
+                  mounted?.name,
+                  progress,
+                ),
+            )
+            return null
+          },
+        },
+        requires: ['external-storage'],
       })
       // Point Talk's STUN, TURN and signaling settings at Coturn or the HPB, or
       // clear what we previously set. Always present; a no-op when desired ==
@@ -1134,6 +1166,22 @@ export const main = sdk.setupMain(async ({ effects }) => {
             }
           : null,
       )
+      .addHealthCheck('shared-volume-permissions', () =>
+        isPending(pending, completed, 'sharedVolumePermissions')
+          ? {
+              ready: {
+                display: i18n('Fix Shared Volume Permissions'),
+                fn: taskHealth(
+                  'sharedVolumePermissions',
+                  i18n(
+                    'Updating permissions and rescanning the shared volume...',
+                  ),
+                ),
+              },
+              requires: ['nextcloud'] as const,
+            }
+          : null,
+      )
   )
 })
 
@@ -1146,27 +1194,29 @@ export const main = sdk.setupMain(async ({ effects }) => {
  * completion marker, so the work resumes on next start (occ commands are
  * idempotent on resume).
  *
- * Shared by runOcc (long-running tasks) and the finish-upgrade oneshot.
+ * Shared by long-running tasks and the finish-upgrade oneshot.
  */
 async function spawnOcc(
   subc: Awaited<ReturnType<typeof getNextcloudSub>>,
   abort: AbortSignal,
   args: string[],
   progress?: TaskProgress,
-): Promise<{
-  code: number | null
-  signal: NodeJS.Signals | null
-  tail: string
-} | null> {
+): Promise<TaskExit | null> {
+  if (abort.aborted) return null
+  if (progress) {
+    progress.command = args[0]
+    progress.step = null
+    progress.lastOutput = Date.now()
+  }
   const child = await subc.spawn(['php', 'occ', ...args], {
     user: 'www-data',
     stdio: 'pipe',
   })
-  if (abort.aborted) {
+  const kill = () => {
     child.kill('SIGKILL')
-    return null
+    child.stdout?.destroy()
+    child.stderr?.destroy()
   }
-  abort.addEventListener('abort', () => child.kill('SIGKILL'), { once: true })
 
   // Mirror output to the service logs, and retain just the tail — the last
   // LOG_TAIL_LINES lines plus the in-progress trailing line — for a failed
@@ -1200,72 +1250,128 @@ async function spawnOcc(
   capture(child.stdout, process.stdout)
   capture(child.stderr, process.stderr)
 
-  const exit = await new Promise<{
-    code: number | null
-    signal: NodeJS.Signals | null
-  }>((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })))
+  const exit = await new Promise<Omit<TaskExit, 'tail'>>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', (code, signal) => resolve({ code, signal }))
+    abort.addEventListener('abort', kill, { once: true })
+    if (abort.aborted) kill()
+  }).finally(() => abort.removeEventListener('abort', kill))
   if (abort.aborted) return null
   return { ...exit, tail }
 }
 
-/**
- * Run the long-running `php occ` commands for action `id` as www-data, streaming
- * output to StartOS service logs. On exit — success or failure — posts a
- * completion notification to the StartOS notifications panel (see TASK_NOTICE):
- * the task's health check vanishes on the next chain rebuild, so this is the
- * user's only durable signal that the work finished. Returns Date.now() and
- * the caller writes it to `actions.completed[id]` in store.json so the next
- * chain build sees the task as done. On abort (service stop or chain rebuild),
- * spawnOcc SIGKILLs the child and returns null; we then return null too — no
- * completed timestamp is written and no notification is posted, so the work
- * resumes on next start. The Recognize/Memories commands are idempotent on
- * resume.
- *
- * On non-zero exit we still record a completed timestamp so the chain doesn't
- * loop indefinitely; the error-level notification carries the tail of the
- * task's output in its details body and prompts the user to re-invoke the
- * action (which writes a newer pending timestamp) to retry.
- */
 async function runOcc(
   subc: Awaited<ReturnType<typeof getNextcloudSub>>,
   abort: AbortSignal,
-  effects: T.Effects,
-  id: ActionId,
-): Promise<number | null> {
-  let result: Awaited<ReturnType<typeof spawnOcc>> = null
-  for (const args of OCC_ARGS[id]) {
-    const progress: TaskProgress = {
-      command: args[0],
-      step: null,
-      lastOutput: Date.now(),
-    }
-    taskProgress.set(id, progress)
+  commands: string[][],
+  progress: TaskProgress,
+): Promise<TaskExit | null> {
+  let result: TaskExit | null = null
+  for (const args of commands) {
     result = await spawnOcc(subc, abort, args, progress)
     // `maintenance:repair` restores the flag it found, which a killed earlier run left on.
-    if (result && args[0] === 'maintenance:repair')
+    if (result && !abort.aborted && args[0] === 'maintenance:repair')
       await subc
-        .exec(['php', 'occ', 'maintenance:mode', '--off'], { user: 'www-data' })
+        .exec(['php', 'occ', 'maintenance:mode', '--off'], {
+          user: 'www-data',
+          abort,
+        })
         .catch(() => null)
     if (result?.code !== 0) break
   }
-  taskProgress.delete(id)
-  if (result == null) return null
+  return result
+}
 
-  const failed = result.code !== 0
+async function runSharedVolumePermissionRepair(
+  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
+  effects: T.Effects,
+  abort: AbortSignal,
+  id: string,
+  mountedName: string | undefined,
+  progress: TaskProgress,
+): Promise<TaskExit | null> {
+  const mount =
+    mountedName === undefined
+      ? undefined
+      : (await listExternalMounts(subc, abort)).find(
+          (m) => sharedVolumeId(m) === id,
+        )
+  const volume = await requireVolumeForPermissionRepair(effects, id)
+  if (mountedName === undefined) {
+    throw new Error(i18n('${name} is not available', { name: volume.name }))
+  }
+  if (!mount) {
+    throw new Error(
+      i18n('Nextcloud has no External Storage entry for ${name}', {
+        name: volume.name,
+      }),
+    )
+  }
+  if (abort.aborted) return null
+  await subc.execFail(['chmod', '-R', 'a+rwX', sharedVolumePath(mountedName)], {
+    user: 'root',
+    timeout: null,
+    abort,
+  })
+  // Permission changes leave folder mtimes unchanged.
+  const result = await spawnOcc(
+    subc,
+    abort,
+    ['files_external:scan', String(mount.mount_id)],
+    progress,
+  )
+  // Nextcloud exits successfully when another scanner holds the lock.
+  if (
+    result?.code === 0 &&
+    result.tail.includes('Another process is already scanning ')
+  ) {
+    throw new Error(
+      i18n('Another process is already scanning the selected shared volume.'),
+    )
+  }
+  return result
+}
+
+/** A cancelled task remains pending; a finished failure needs a new request. */
+async function runQueuedTask(
+  effects: T.Effects,
+  abort: AbortSignal,
+  pending: PendingActions,
+  id: ActionId,
+  run: (progress: TaskProgress) => Promise<TaskExit | null>,
+): Promise<void> {
+  const completed = (await storeJson.read().once())?.actions.completed ?? {}
+  if (abort.aborted || !isPending(pending, completed, id)) return
+  const progress: TaskProgress = {
+    command: '',
+    step: null,
+    lastOutput: Date.now(),
+  }
+  taskProgress.set(id, progress)
+  let result: TaskExit | null = null
+  let error: string | null = null
+  try {
+    result = await run(progress)
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e)
+  } finally {
+    taskProgress.delete(id)
+  }
+  if (abort.aborted || (!result && error === null)) return
+
+  await storeJson.merge(effects, {
+    actions: { completed: { [id]: Date.now() } },
+  })
+  const failed = !result || result.code !== 0
   const notice = failed ? TASK_NOTICE[id].failed : TASK_NOTICE[id].ok
   if (notice)
     await sdk.notification.create(effects, {
       level: failed ? 'error' : 'success',
       title: notice.title,
       message: notice.message,
-      data: failed ? logDetails(notice.title, result, result.tail) : null,
+      data:
+        error ?? (failed && result ? logDetails(notice.title, result) : null),
     })
-
-  const ts = Date.now()
-  await storeJson.merge(effects, {
-    actions: { completed: { [id]: ts } },
-  })
-  return ts
 }
 
 /**
@@ -1276,12 +1382,8 @@ async function runOcc(
  * output" line). The full output stays in the service logs — this is just
  * enough to triage from the notifications panel.
  */
-function logDetails(
-  title: string,
-  exit: { code: number | null; signal: NodeJS.Signals | null },
-  logBuf: string,
-): string {
-  const tail = logBuf
+function logDetails(title: string, exit: TaskExit): string {
+  const tail = exit.tail
     .split('\n')
     .filter((l) => l.trim() !== '')
     .slice(-LOG_TAIL_LINES)
@@ -1560,14 +1662,6 @@ function parseTalkApplied(configured: string): TalkApplied {
   }
 }
 
-type OccMount = ExternalMountRow & {
-  mount_id: number | string
-  mount_point: string
-  applicable_users?: string[]
-  applicable_groups?: string[]
-  options?: Record<string, unknown>
-}
-
 /** A partial reconciliation must retry even if the desired configuration reverts. */
 async function reconcileExternalStorage(
   subc: Awaited<ReturnType<typeof getNextcloudSub>>,
@@ -1640,16 +1734,12 @@ async function reconcileExternalStorage(
   // Null when the listing failed. Never an empty list: "no mounts" would make
   // the caller create a twin of every entry and skip every removal.
   const listMounts = async (): Promise<OccMount[] | null> => {
-    const res = await occ(['files_external:list', '--output=json'])
     try {
-      if (res.exitCode === 0) {
-        return JSON.parse(res.stdout.toString()) as OccMount[]
-      }
-    } catch {}
-    console.error(
-      `external-storage: could not list mounts: ${res.stderr.toString()}`,
-    )
-    return null
+      return await listExternalMounts(subc, abort)
+    } catch (e) {
+      console.error(`external-storage: could not list mounts: ${String(e)}`)
+      return null
+    }
   }
 
   // A system mount with no applicable users or groups is available to all.
