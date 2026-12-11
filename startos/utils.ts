@@ -418,7 +418,10 @@ export async function protectSubfolderView(mountpoint: string) {
     '--mountpoint',
     mountpoint,
   ])
-  const options = stdout.trim().split('\n').map((line) => line.split(','))
+  const options = stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.split(','))
   if (
     !options[0]?.includes('rw') ||
     options.some((line) => !line.includes('nosymfollow'))
