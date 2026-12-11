@@ -41,3 +41,4 @@ verified, tried, and decided belongs in the commit message and the PR body.
 - **Add an external-storage source as an entry in `startos/externalStorage.ts`, a typed `mountDependency` in `main.ts` and a dependency in `startos/dependencies.ts`**: the action and the reconcile pick up everything else from that registry.
 - **Re-read `/entrypoint.sh` when bumping the image**: install and upgrade progress phases key off its log lines, and a reworded line fails nothing.
 - **Use the id-based `sharedVolumeDataDir` for Nextcloud's Local storage**, not the StartOS mount path: a volume name is reusable.
+- **Mount a shared volume through `mountSharedVolume` in `utils.ts`, in any subcontainer that runs `occ` against it**: a bare `tryMountSharedVolume` leaves the id-based path missing, and its `files_external` entry fails.

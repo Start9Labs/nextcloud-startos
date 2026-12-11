@@ -2,6 +2,12 @@ import { sdk } from './sdk'
 import { SubContainer, T, utils } from '@start9labs/start-sdk'
 import { manifest } from './manifest'
 import { i18n } from './i18n'
+import {
+  SHARED_VOLUME_DATA_DIR,
+  sharedVolumeDataDir,
+  sharedVolumePath,
+} from './externalStorage'
+import { mkdir, rm, symlink } from 'node:fs/promises'
 
 export const uiPort = 80 as const
 export const NEXTCLOUD_PATH = '/var/www/html' as const
@@ -360,4 +366,23 @@ export function getRandomPassword() {
     charset: 'a-z,A-Z,0-9',
     len: 24,
   })
+}
+
+/**
+ * Mounts a granted shared volume and links the id-based path its
+ * `files_external` entry points at. False when the volume is offline.
+ */
+export async function mountSharedVolume(
+  sub: SubContainer<typeof manifest>,
+  { id, name, readonly }: T.GrantedSharedVolume,
+): Promise<boolean> {
+  const mountpoint = sharedVolumePath(name)
+  const outcome = await sub.tryMountSharedVolume({ id, mountpoint, readonly })
+  const mounted = outcome.kind === 'mounted'
+  const rootfs = await sub.rootfs
+  const link = `${rootfs}${sharedVolumeDataDir(id)}`
+  await mkdir(`${rootfs}${SHARED_VOLUME_DATA_DIR}`, { recursive: true })
+  await rm(link, { force: true })
+  if (mounted) await symlink(mountpoint, link)
+  return mounted
 }

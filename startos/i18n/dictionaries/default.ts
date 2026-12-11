@@ -232,6 +232,16 @@ const dict = {
   'Available: ${names}': 197,
   'read-only': 198,
   '- Available to all users: every Nextcloud user sees this shared volume in Files.\n- Available to specific users: only the users you pick see it.': 199,
+
+  // sharedVolumePermissions.ts
+  'Shared Volume': 200,
+  'Fix Shared Volume Permissions': 201,
+  'Makes every file and folder in a shared volume readable and writable by all services, then rescans it. Run this when Nextcloud lists files in a shared volume but cannot open or download them, which happens when another service saved them with private permissions.': 202,
+  'Every service granted this volume can read, change and delete everything in it afterwards. Existing private permissions are not restored.': 203,
+  'Grant Nextcloud read/write access to a shared volume first': 204,
+  'Nextcloud no longer has write access to this shared volume': 205,
+  '${name} is not available': 206,
+  'Everything in ${name} is now readable and writable by all services.': 207,
 } as const
 
 /**

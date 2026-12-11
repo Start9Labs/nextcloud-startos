@@ -6,7 +6,6 @@ import {
   ExternalMountRow,
   ExternalStorageSource,
   LOCAL_STORAGE,
-  SHARED_VOLUME_DATA_DIR,
   SharedVolumeEntry,
   driveDataDir,
   driveMountPoint,
@@ -18,7 +17,6 @@ import {
   sharedVolumeDataDir,
   sharedVolumeFolder,
   sharedVolumeId,
-  sharedVolumePath,
 } from './externalStorage'
 import { configPhp } from './fileModels/config.php'
 import {
@@ -30,7 +28,7 @@ import {
 import { i18n } from './i18n'
 import { sdk } from './sdk'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
   appliedOfficeSuite,
@@ -73,6 +71,7 @@ import {
   nextcloudMount,
   TALK_APP,
   uiPort,
+  mountSharedVolume,
 } from './utils'
 
 // Nextcloud leaves both out of `occ upgrade` and nags in admin settings until they run.
@@ -501,23 +500,11 @@ export const main = sdk.setupMain(async ({ effects }) => {
   )
   const nextcloudRoot = await nextcloudSub.rootfs
   const mountedVolumes: { name: string; mounted: boolean }[] = []
-  if (grants.length) {
-    await mkdir(`${nextcloudRoot}${SHARED_VOLUME_DATA_DIR}`, {
-      recursive: true,
+  for (const grant of grants) {
+    mountedVolumes.push({
+      name: grant.name,
+      mounted: await mountSharedVolume(nextcloudSub, grant),
     })
-  }
-  for (const { id, name, readonly } of grants) {
-    const mountpoint = sharedVolumePath(name)
-    const outcome = await nextcloudSub.tryMountSharedVolume({
-      id,
-      mountpoint,
-      readonly,
-    })
-    const mounted = outcome.kind === 'mounted'
-    const link = `${nextcloudRoot}${sharedVolumeDataDir(id)}`
-    await rm(link, { force: true })
-    if (mounted) await symlink(mountpoint, link)
-    mountedVolumes.push({ name, mounted })
   }
   const volumeNames = (mounted: boolean) =>
     mountedVolumes
