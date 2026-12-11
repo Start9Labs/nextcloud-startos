@@ -93,6 +93,8 @@ const OCC_ARGS: Record<OccTaskId, string[][]> = {
   indexPlaces: [['memories:places-setup']],
   scanFiles: [['files:scan', '--all']],
   repair: DEFERRED_UPGRADE_STEPS,
+  // Queued on restore: backups leave out the preview cache, so drop its stale filecache rows.
+  previewScan: [['files:scan-app-data', 'preview']],
 }
 
 // On failure a task's notification shows the last LOG_TAIL_LINES lines of its
@@ -199,6 +201,15 @@ const TASK_NOTICE: Record<
       title: i18n('Repair Failed'),
       message: i18n(
         'The repair routine exited with an error — tap for the last log lines. Re-run the "Repair" action to retry.',
+      ),
+    },
+  },
+  previewScan: {
+    ok: null,
+    failed: {
+      title: i18n('Preview Cleanup Failed'),
+      message: i18n(
+        'Removing the database entries of previews that a backup leaves out exited with an error — tap for the last log lines. Previews still regenerate on demand; to retry, run occ files:scan-app-data preview.',
       ),
     },
   },
@@ -1161,6 +1172,17 @@ export const main = sdk.setupMain(async ({ effects }) => {
               ready: {
                 display: i18n('Repair'),
                 fn: taskHealth('repair', i18n('Repairing Nextcloud...')),
+              },
+              requires: ['nextcloud'] as const,
+            }
+          : null,
+      )
+      .addHealthCheck('preview-scan', () =>
+        isPending(pending, completed, 'previewScan')
+          ? {
+              ready: {
+                display: i18n('Preview Cleanup'),
+                fn: taskHealth('previewScan', i18n('Cleaning up previews...')),
               },
               requires: ['nextcloud'] as const,
             }

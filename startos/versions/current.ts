@@ -1,18 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '35.0.4:2',
+  version: '35.0.4:3',
   releaseNotes: {
     en_US:
-      'New Fix Shared Volume Permissions action for local or attached-drive shared volumes whose files Nextcloud lists but cannot open. It widens file permissions and rescans the volume after a restart.',
+      "Backups leave out Nextcloud's preview cache, which it regenerates on demand, so they are smaller and faster; the next backup also removes the copy older backups kept. After a restore, Nextcloud clears the database entries of the missing previews on its first start.",
     es_ES:
-      'Nueva acción Corregir permisos del volumen compartido para volúmenes locales o de unidades conectadas cuyos archivos Nextcloud muestra pero no puede abrir. Amplía los permisos de archivos y vuelve a escanear el volumen tras reiniciar.',
+      'Las copias de seguridad omiten la caché de miniaturas de Nextcloud, que se regenera bajo demanda, por lo que son más pequeñas y rápidas; la próxima copia también elimina la que guardaban las copias anteriores. Tras una restauración, Nextcloud borra en su primer inicio las entradas de base de datos de las miniaturas que faltan.',
     de_DE:
-      'Neue Aktion Berechtigungen des geteilten Volumes korrigieren für Volumes auf dem Server oder einem angeschlossenen Laufwerk, deren Dateien Nextcloud anzeigt, aber nicht öffnen kann. Sie erweitert die Dateiberechtigungen und scannt das Volume nach einem Neustart erneut.',
+      'Sicherungen lassen den Vorschau-Cache von Nextcloud aus, den es bei Bedarf neu erzeugt; sie werden dadurch kleiner und schneller, und die nächste Sicherung entfernt die Kopie, die ältere Sicherungen enthielten. Nach einer Wiederherstellung entfernt Nextcloud beim ersten Start die Datenbankeinträge der fehlenden Vorschaubilder.',
     pl_PL:
-      'Nowa akcja Napraw uprawnienia woluminu współdzielonego dla woluminów lokalnych lub na podłączonych dyskach, których pliki Nextcloud wyświetla, ale nie może ich otworzyć. Rozszerza uprawnienia plików i ponownie skanuje wolumin po restarcie.',
+      'Kopie zapasowe pomijają pamięć podręczną miniatur Nextcloud, którą Nextcloud odtwarza na żądanie, więc są mniejsze i szybsze; następna kopia usuwa też kopię przechowywaną przez starsze kopie. Po przywróceniu Nextcloud przy pierwszym uruchomieniu usuwa wpisy bazy danych brakujących miniatur.',
     fr_FR:
-      'Nouvelle action Corriger les permissions du volume partagé pour les volumes locaux ou sur un disque connecté dont Nextcloud affiche les fichiers sans pouvoir les ouvrir. Elle élargit les permissions des fichiers et réanalyse le volume après un redémarrage.',
+      'Les sauvegardes omettent le cache d’aperçus de Nextcloud, qu’il régénère à la demande ; elles sont donc plus petites et plus rapides, et la prochaine sauvegarde supprime la copie que gardaient les anciennes. Après une restauration, Nextcloud supprime au premier démarrage les entrées de base de données des aperçus manquants.',
   },
   migrations: {
     up: async () => {},

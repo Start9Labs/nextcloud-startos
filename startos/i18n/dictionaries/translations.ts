@@ -177,6 +177,10 @@ export default {
     210: 'No se completó el cambio de permisos o el escaneo. Consulte los detalles antes de reintentar; es posible que algunos permisos ya hayan cambiado.',
     211: 'Actualizando los permisos y volviendo a escanear el volumen compartido...',
     212: 'Otro proceso ya está escaneando el volumen compartido seleccionado.',
+    213: 'Limpieza de miniaturas',
+    214: 'Limpiando miniaturas...',
+    215: 'Error en la limpieza de miniaturas',
+    216: 'La eliminación de las entradas de base de datos de las miniaturas que una copia de seguridad omite terminó con un error — toque para ver las últimas líneas del registro. Las miniaturas se siguen regenerando bajo demanda; para reintentar, ejecute occ files:scan-app-data preview.',
   },
   de_DE: {
     0: 'Starte Nextcloud...',
@@ -354,6 +358,10 @@ export default {
     210: 'Die Änderung der Berechtigungen oder der Scan wurde nicht abgeschlossen. Prüfen Sie vor einem erneuten Versuch die Details; einige Dateiberechtigungen wurden möglicherweise bereits geändert.',
     211: 'Dateiberechtigungen ändern und das geteilte Volume erneut scannen...',
     212: 'Ein anderer Prozess scannt bereits das gewählte geteilte Volume.',
+    213: 'Vorschau-Bereinigung',
+    214: 'Vorschaubilder werden bereinigt...',
+    215: 'Vorschau-Bereinigung fehlgeschlagen',
+    216: 'Das Entfernen der Datenbankeinträge von Vorschaubildern, die eine Sicherung auslässt, ist mit einem Fehler beendet worden — tippen Sie für die letzten Protokollzeilen. Vorschaubilder werden weiterhin bei Bedarf neu erzeugt; zum Wiederholen occ files:scan-app-data preview ausführen.',
   },
   pl_PL: {
     0: 'Uruchamianie Nextcloud...',
@@ -531,6 +539,10 @@ export default {
     210: 'Nie ukończono zmiany uprawnień lub skanowania. Sprawdź szczegóły przed ponowną próbą; niektóre uprawnienia plików mogły już ulec zmianie.',
     211: 'Trwa zmiana uprawnień i ponowne skanowanie woluminu współdzielonego...',
     212: 'Inny proces już skanuje wybrany wolumin współdzielony.',
+    213: 'Czyszczenie miniatur',
+    214: 'Czyszczenie miniatur...',
+    215: 'Czyszczenie miniatur nie powiodło się',
+    216: 'Usuwanie wpisów bazy danych miniatur, których kopia zapasowa nie obejmuje, zakończyło się błędem — dotknij, aby zobaczyć ostatnie wiersze dziennika. Miniatury nadal są generowane na żądanie; aby ponowić, uruchom occ files:scan-app-data preview.',
   },
   fr_FR: {
     0: 'Démarrage de Nextcloud...',
@@ -708,5 +720,9 @@ export default {
     210: 'La modification des permissions ou la réanalyse n’a pas abouti. Consultez les détails avant de réessayer : certaines permissions ont peut-être déjà été modifiées.',
     211: 'Modification des permissions et réanalyse du volume partagé...',
     212: 'Un autre processus analyse déjà le volume partagé sélectionné.',
+    213: 'Nettoyage des aperçus',
+    214: 'Nettoyage des aperçus...',
+    215: 'Échec du nettoyage des aperçus',
+    216: 'La suppression des entrées de base de données des aperçus qu’une sauvegarde omet s’est terminée par une erreur — touchez pour voir les dernières lignes du journal. Les aperçus sont toujours régénérés à la demande ; pour réessayer, exécutez occ files:scan-app-data preview.',
   },
 } satisfies Record<string, LangDict>

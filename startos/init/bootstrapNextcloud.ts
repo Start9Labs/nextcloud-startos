@@ -107,6 +107,11 @@ export const bootstrapNextcloud = sdk.setupOnInit(
       await storeJson.merge(effects, {
         actions: { pending: { postUpdate: Date.now() } },
       })
+    } else if (kind === 'restore') {
+      // Backups leave out the preview cache: clear its filecache rows on the first start.
+      await storeJson.merge(effects, {
+        actions: { pending: { previewScan: Date.now() } },
+      })
     }
   },
 )

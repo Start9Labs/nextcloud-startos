@@ -247,6 +247,12 @@ const dict = {
   'The permissions change or rescan did not finish. Check the details before retrying; some file permissions may already have changed.': 210,
   'Updating permissions and rescanning the shared volume...': 211,
   'Another process is already scanning the selected shared volume.': 212,
+
+  // main.ts: preview cleanup after a restore
+  'Preview Cleanup': 213,
+  'Cleaning up previews...': 214,
+  'Preview Cleanup Failed': 215,
+  'Removing the database entries of previews that a backup leaves out exited with an error — tap for the last log lines. Previews still regenerate on demand; to retry, run occ files:scan-app-data preview.': 216,
 } as const
 
 /**

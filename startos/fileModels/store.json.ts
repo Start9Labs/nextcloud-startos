@@ -8,6 +8,7 @@ const actionTimestamps = z.looseObject({
   indexPlaces: z.number().optional(),
   scanFiles: z.number().optional(),
   repair: z.number().optional(),
+  previewScan: z.number().optional(),
   sharedVolumePermissions: z.number().optional(),
 })
 
