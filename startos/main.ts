@@ -85,6 +85,8 @@ const DEFERRED_UPGRADE_STEPS = [
   ['maintenance:repair', '--include-expensive', '--no-interaction'],
 ]
 
+const PREVIEW_CLEANUP_COMMAND = 'preview:cleanup'
+
 // Run in order; the first failure ends the task.
 const OCC_ARGS: Record<OccTaskId, string[][]> = {
   postUpdate: DEFERRED_UPGRADE_STEPS,
@@ -93,8 +95,8 @@ const OCC_ARGS: Record<OccTaskId, string[][]> = {
   indexPlaces: [['memories:places-setup']],
   scanFiles: [['files:scan', '--all']],
   repair: DEFERRED_UPGRADE_STEPS,
-  // Queued on restore: backups leave out the preview cache, so drop its stale filecache rows.
-  previewScan: [['files:scan-app-data', 'preview']],
+  // The preview scan only indexes files present on disk.
+  previewCleanup: [[PREVIEW_CLEANUP_COMMAND]],
 }
 
 // On failure a task's notification shows the last LOG_TAIL_LINES lines of its
@@ -204,12 +206,13 @@ const TASK_NOTICE: Record<
       ),
     },
   },
-  previewScan: {
+  previewCleanup: {
     ok: null,
     failed: {
       title: i18n('Preview Cleanup Failed'),
       message: i18n(
-        'Removing the database entries of previews that a backup leaves out exited with an error — tap for the last log lines. Previews still regenerate on demand; to retry, run occ files:scan-app-data preview.',
+        'Nextcloud could not reset the preview cache after restore. Tap for details. To retry on local storage, run ${command}.',
+        { command: `occ ${PREVIEW_CLEANUP_COMMAND}` },
       ),
     },
   },
@@ -822,8 +825,21 @@ export const main = sdk.setupMain(async ({ effects }) => {
               if (abort.aborted) break
               if (id === 'sharedVolumePermissions' || pending[id] == null)
                 continue
-              await runQueuedTask(effects, abort, pending, id, (progress) =>
-                runOcc(subc, abort, OCC_ARGS[id], progress),
+              await runQueuedTask(
+                effects,
+                abort,
+                pending,
+                id,
+                async (progress) => {
+                  // Restore cleanup must not delete previews in a primary object store.
+                  if (
+                    id === 'previewCleanup' &&
+                    !(await usesLocalPreviewStorage(subc, abort))
+                  ) {
+                    return { code: 0, signal: null, tail: '' }
+                  }
+                  return runOcc(subc, abort, OCC_ARGS[id], progress)
+                },
               )
             }
             return null
@@ -1177,12 +1193,12 @@ export const main = sdk.setupMain(async ({ effects }) => {
             }
           : null,
       )
-      .addHealthCheck('preview-scan', () =>
-        isPending(pending, completed, 'previewScan')
+      .addHealthCheck('preview-cleanup', () =>
+        isPending(pending, completed, 'previewCleanup')
           ? {
               ready: {
                 display: i18n('Preview Cleanup'),
-                fn: taskHealth('previewScan', i18n('Cleaning up previews...')),
+                fn: taskHealth('previewCleanup', i18n('Cleaning up previews...')),
               },
               requires: ['nextcloud'] as const,
             }
@@ -1302,6 +1318,27 @@ async function runOcc(
     if (result?.code !== 0) break
   }
   return result
+}
+
+async function usesLocalPreviewStorage(
+  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
+  abort: AbortSignal,
+): Promise<boolean> {
+  const { exitCode, stdout } = await subc.exec(
+    ['php', 'occ', 'config:list', 'system', '--output=json'],
+    { user: 'www-data', abort },
+  )
+  if (exitCode === 0) {
+    try {
+      const { system } = JSON.parse(stdout.toString()) as {
+        system: Record<string, unknown>
+      }
+      return ![system.objectstore, system.objectstore_multibucket].some((store) =>
+        Array.isArray(store) ? store.length > 0 : Boolean(store),
+      )
+    } catch {}
+  }
+  throw new Error('Could not determine Nextcloud preview storage')
 }
 
 async function runSharedVolumePermissionRepair(

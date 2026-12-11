@@ -252,7 +252,7 @@ const dict = {
   'Preview Cleanup': 213,
   'Cleaning up previews...': 214,
   'Preview Cleanup Failed': 215,
-  'Removing the database entries of previews that a backup leaves out exited with an error — tap for the last log lines. Previews still regenerate on demand; to retry, run occ files:scan-app-data preview.': 216,
+  'Nextcloud could not reset the preview cache after restore. Tap for details. To retry on local storage, run ${command}.': 216,
 } as const
 
 /**

@@ -36,15 +36,12 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
       backupPath: '/media/startos/backup/volumes/nextcloud/data/',
       backupOptions: {
         // Preserve user homes even when named nextcloud.log.1.
-        // appdata_<instanceid>/preview/ is a thumbnail cache Nextcloud regenerates on
-        // demand; anchored to the sync root so a user folder ending in
-        // appdata_*/preview/ is still backed up. The SDK's --delete-excluded drops
-        // copies older backups kept; restore queues files:scan-app-data preview.
         exclude: [
           '+ /nextcloud.log*/',
           '/nextcloud.log',
           '/nextcloud.log.1',
-          '/appdata_*/preview/',
+          // Retain the empty preview directory for legacy filecache cleanup.
+          '/appdata_*/preview/*',
         ],
       },
     })

@@ -180,7 +180,7 @@ export default {
     213: 'Limpieza de miniaturas',
     214: 'Limpiando miniaturas...',
     215: 'Error en la limpieza de miniaturas',
-    216: 'La eliminación de las entradas de base de datos de las miniaturas que una copia de seguridad omite terminó con un error — toque para ver las últimas líneas del registro. Las miniaturas se siguen regenerando bajo demanda; para reintentar, ejecute occ files:scan-app-data preview.',
+    216: 'Nextcloud no pudo restablecer la caché de miniaturas tras la restauración. Toque para ver los detalles. En el almacenamiento local, vuelva a intentarlo con ${command}.',
   },
   de_DE: {
     0: 'Starte Nextcloud...',
@@ -361,7 +361,7 @@ export default {
     213: 'Vorschau-Bereinigung',
     214: 'Vorschaubilder werden bereinigt...',
     215: 'Vorschau-Bereinigung fehlgeschlagen',
-    216: 'Das Entfernen der Datenbankeinträge von Vorschaubildern, die eine Sicherung auslässt, ist mit einem Fehler beendet worden — tippen Sie für die letzten Protokollzeilen. Vorschaubilder werden weiterhin bei Bedarf neu erzeugt; zum Wiederholen occ files:scan-app-data preview ausführen.',
+    216: 'Nextcloud konnte den Vorschau-Cache nach der Wiederherstellung nicht zurücksetzen. Tippen Sie für Details. Führen Sie bei lokalem Speicher ${command} aus, um es erneut zu versuchen.',
   },
   pl_PL: {
     0: 'Uruchamianie Nextcloud...',
@@ -542,7 +542,7 @@ export default {
     213: 'Czyszczenie miniatur',
     214: 'Czyszczenie miniatur...',
     215: 'Czyszczenie miniatur nie powiodło się',
-    216: 'Usuwanie wpisów bazy danych miniatur, których kopia zapasowa nie obejmuje, zakończyło się błędem — dotknij, aby zobaczyć ostatnie wiersze dziennika. Miniatury nadal są generowane na żądanie; aby ponowić, uruchom occ files:scan-app-data preview.',
+    216: 'Nextcloud nie mógł wyczyścić pamięci podręcznej miniatur po przywróceniu. Dotknij, aby zobaczyć szczegóły. W przypadku lokalnej pamięci masowej ponów próbę za pomocą ${command}.',
   },
   fr_FR: {
     0: 'Démarrage de Nextcloud...',
@@ -723,6 +723,6 @@ export default {
     213: 'Nettoyage des aperçus',
     214: 'Nettoyage des aperçus...',
     215: 'Échec du nettoyage des aperçus',
-    216: 'La suppression des entrées de base de données des aperçus qu’une sauvegarde omet s’est terminée par une erreur — touchez pour voir les dernières lignes du journal. Les aperçus sont toujours régénérés à la demande ; pour réessayer, exécutez occ files:scan-app-data preview.',
+    216: 'Nextcloud n’a pas pu vider le cache d’aperçus après la restauration. Touchez pour voir les détails. Pour réessayer sur un stockage local, exécutez ${command}.',
   },
 } satisfies Record<string, LangDict>
