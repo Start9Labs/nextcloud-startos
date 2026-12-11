@@ -48,6 +48,22 @@ const shape = z.looseObject({
     .record(z.string(), z.array(z.string()))
     .catch({})
     .default({}),
+  // Source id -> subfolders surfaced as Files folders of their own. DESIRED
+  // state: written by the `external-storage` action, read reactively in
+  // setupMain. Applied only while the source itself is selected.
+  externalStorageSubfolders: z
+    .record(
+      z.string(),
+      z.array(
+        z.looseObject({
+          path: z.string(),
+          mountPoint: z.string(),
+          users: z.array(z.string()),
+        }),
+      ),
+    )
+    .catch({})
+    .default({}),
   // Shared volume id -> the Nextcloud users its folder is available to. Empty or
   // absent means all users. DESIRED state: written by the `external-storage`
   // action, read reactively in setupMain.
