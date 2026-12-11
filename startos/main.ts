@@ -208,6 +208,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
     .read((s) => (isOfficeSuite(s.officeSuite) ? s.officeSuite : null))
     .const(effects)
 
+  // Maps to plain strings: subscribing to whole hostname-info objects restarted
+  // the service in a loop on unrelated address-metadata churn.
   const { trustedDomains, ownBridge } = await sdk.host
     .getOwn(effects, 'main', (host) => {
       const addresses = host?.bindings[uiPort]?.interfaces.ui?.addressInfo
