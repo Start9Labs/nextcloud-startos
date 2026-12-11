@@ -1687,7 +1687,7 @@ async function pinSubfolders(
     await protectSubfolderView(await subc.subpath(source))
   } catch (e) {
     console.error(
-      `external-storage: subfolder view for ${id} unavailable: ${e}`,
+      `external-storage: subfolder view for ${id} unavailable: ${String(e)}`,
     )
     return []
   }
@@ -1705,7 +1705,9 @@ async function pinSubfolders(
       )
       pinned.push(dataDir)
     } catch (e) {
-      console.error(`external-storage: could not pin ${id}/${path}: ${e}`)
+      console.error(
+        `external-storage: could not pin ${id}/${path}: ${String(e)}`,
+      )
     }
   }
   return pinned
@@ -1740,7 +1742,7 @@ async function prepareExternalStorage(
       } catch (e) {
         drives[id] = null
         console.error(
-          `external-storage: could not read the drives of ${id}: ${e}`,
+          `external-storage: could not read the drives of ${id}: ${String(e)}`,
         )
         continue
       }
