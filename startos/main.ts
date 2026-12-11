@@ -208,54 +208,35 @@ export const main = sdk.setupMain(async ({ effects }) => {
     .read((s) => (isOfficeSuite(s.officeSuite) ? s.officeSuite : null))
     .const(effects)
 
-  // trusted_domains for config.php — the UI interface's hostnames. The mapper
-  // reduces all the way to the deduped, sorted string array so the .const()
-  // rebuilds the chain only when a hostname actually appears or disappears.
-  // Mapping to the raw hostname-info objects instead subscribes to fields we
-  // never use (assigned ports, ssl variants, an mDNS entry's gateway list) —
-  // OS-side churn in those restarted the whole service in a loop.
-  const trustedDomains = await sdk.host
+  const { trustedDomains, ownBridge } = await sdk.host
     .getOwn(effects, 'main', (host) => {
-      if (!host) return []
-      const ui = Object.values(host.bindings)
-        .flatMap((b) => Object.values(b.interfaces))
-        .find((i) => i.id === 'ui')
-      if (!ui) return []
-      return [
-        ...new Set(
-          ui.addressInfo
-            .filter({ exclude: { kind: ['link-local', 'bridge'] } })
-            .format('hostname-info')
-            .map((h) =>
-              h.metadata.kind === 'ipv6' ? `[${h.hostname}]` : h.hostname,
-            ),
-        ),
-      ].sort()
+      const addresses = host?.bindings[uiPort]?.interfaces.ui?.addressInfo
+      const trustedDomains = new Set(
+        addresses
+          ?.filter({ exclude: { kind: ['link-local', 'bridge'] } })
+          .hostnames.map((h) =>
+            h.metadata.kind === 'ipv6' ? `[${h.hostname}]` : h.hostname,
+          ),
+      )
+
+      // Legacy Collabora WOPI allowlists accept only the numeric bridge endpoint.
+      const callback = officeSuite
+        ? addresses?.bridge.filter({
+            kind: 'ipv4',
+            predicate: (h) => !h.ssl,
+          }).hostnames[0]
+        : undefined
+
+      // Every advertised office callback host must be in trusted_domains.
+      let ownBridge: string | null = null
+      if (callback?.port != null) {
+        trustedDomains.add(callback.hostname)
+        ownBridge = `${callback.hostname}:${callback.port}`
+      }
+      return { trustedDomains: [...trustedDomains].sort(), ownBridge }
     })
     .const()
-
-  // The callback the document server is given for fetching and saving
-  // documents. Invariant: its host is in trusted_domains, or Nextcloud answers
-  // every callback with `Trusted domain error`. Numeric lxcbr0 IPv4 on the
-  // plaintext port: document servers that predate `startos.internal` reject a
-  // name they cannot resolve, and plaintext keeps certificates out of the path.
-  const ownBridge = officeSuite
-    ? await sdk.host
-        .getOwn(effects, 'main', (host) => {
-          const ui = host?.bindings[uiPort]?.interfaces.ui
-          const h = ui?.addressInfo.bridge.filter({
-            kind: 'ipv4',
-            predicate: (a) => !a.ssl,
-          }).hostnames[0]
-          return h?.port != null ? { host: h.hostname, port: h.port } : null
-        })
-        .const()
-    : null
-  await configPhp.merge(effects, {
-    trusted_domains: ownBridge
-      ? [...new Set([...trustedDomains, ownBridge.host])].sort()
-      : trustedDomains,
-  })
+  await configPhp.merge(effects, { trusted_domains: trustedDomains })
 
   // Subscribe to `actions.pending` ONLY. The mapped value is the pending
   // timestamps object; runOcc's writes to `actions.completed` produce the same
@@ -884,7 +865,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
             await reconcileOffice(subc, abort, effects, {
               suite: officeSuite,
               backend: officeBackend,
-              ownBridge: ownBridge && `${ownBridge.host}:${ownBridge.port}`,
+              ownBridge,
               configured: officeConfigured,
             })
             return null
