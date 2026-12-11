@@ -184,6 +184,10 @@ export function getNextcloudEnv(postgresEnv: Record<string, string>) {
   }
 }
 
+export function getNextcloudBootstrapEnv(postgresEnv: Record<string, string>) {
+  return { ...getNextcloudEnv(postgresEnv), NEXTCLOUD_UPDATE: '1' }
+}
+
 export const locales = {
   en_US: 'English (US)',
   en_GB: 'English (GB)',

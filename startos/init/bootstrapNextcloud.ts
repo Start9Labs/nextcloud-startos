@@ -12,6 +12,7 @@ import { sdk } from '../sdk'
 import { priorVersions } from '../versions'
 import {
   getBaseDaemons,
+  getNextcloudBootstrapEnv,
   getNextcloudEnv,
   getNextcloudSub,
   getPostgresEnv,
@@ -228,7 +229,7 @@ async function runUpstreamUpgrade(
       subcontainer: nextcloudSub,
       exec: {
         command: sdk.useEntrypoint(['true']),
-        env: { ...getNextcloudEnv(postgresEnv), NEXTCLOUD_UPDATE: '1' },
+        env: getNextcloudBootstrapEnv(postgresEnv),
         // The pre-upgrade hook scan is the only line between the file sync and `occ upgrade`.
         ...entrypointProgress(copying, [
           ['=> Searching for hook scripts', migrating],
