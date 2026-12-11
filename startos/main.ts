@@ -103,7 +103,11 @@ const OCC_ARGS: Record<OccTaskId, string[][]> = {
 const LOG_TAIL_LINES = 60
 
 type TaskProgress = { command: string; step: string | null; lastOutput: number }
-type TaskExit = { code: number | null; signal: NodeJS.Signals | null; tail: string }
+type TaskExit = {
+  code: number | null
+  signal: NodeJS.Signals | null
+  tail: string
+}
 const taskProgress = new Map<ActionId, TaskProgress>()
 const QUIET_NOTICE_MS = 10 * 60_000
 
@@ -1169,7 +1173,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
                 display: i18n('Fix Shared Volume Permissions'),
                 fn: taskHealth(
                   'sharedVolumePermissions',
-                  i18n('Updating permissions and rescanning the shared volume...'),
+                  i18n(
+                    'Updating permissions and rescanning the shared volume...',
+                  ),
                 ),
               },
               requires: ['nextcloud'] as const,
@@ -1363,7 +1369,8 @@ async function runQueuedTask(
       level: failed ? 'error' : 'success',
       title: notice.title,
       message: notice.message,
-      data: error ?? (failed && result ? logDetails(notice.title, result) : null),
+      data:
+        error ?? (failed && result ? logDetails(notice.title, result) : null),
     })
 }
 

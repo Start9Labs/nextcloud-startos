@@ -32,7 +32,9 @@ export async function queueTask<Id extends ActionId>(
     }
   }
 
-  await storeJson.merge(effects, { actions: { pending: { [taskId]: request } } })
+  await storeJson.merge(effects, {
+    actions: { pending: { [taskId]: request } },
+  })
 
   return {
     version: '1',
