@@ -35,6 +35,10 @@ If your server carried Nextcloud over from StartOS 0.3.5, updating frees its old
 
 Point a Nextcloud desktop or mobile client (or any WebDAV client) at the **WebDAV** interface address to sync files. Use the username and password of the Nextcloud account you want to sync, not the admin account if it's a personal device.
 
+### Restoring from backup
+
+Backups include your files but not their thumbnails. After a restore, Nextcloud regenerates each thumbnail the first time you browse to it.
+
 ### Actions
 
 **External Storage** and **Reset Admin Password** list accounts by username, not display name.

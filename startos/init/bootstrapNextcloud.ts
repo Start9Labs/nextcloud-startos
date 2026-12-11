@@ -6,6 +6,7 @@ import {
   utils,
 } from '@start9labs/start-sdk'
 import { getAdminCredentials } from '../actions/getAdminCredentials'
+import { configPhp } from '../fileModels/config.php'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
@@ -14,11 +15,14 @@ import {
   getBaseDaemons,
   getNextcloudEnv,
   getNextcloudSub,
+  getPostgresDaemons,
   getPostgresEnv,
   getPostgresSub,
   getRandomPassword,
   getValkeySub,
   nextcloudMount,
+  POSTGRES_DB,
+  POSTGRES_USER,
 } from '../utils'
 
 // occ upgrade completes in minutes even on large instances, but cap it so a
@@ -107,6 +111,55 @@ export const bootstrapNextcloud = sdk.setupOnInit(
       await storeJson.merge(effects, {
         actions: { pending: { postUpdate: Date.now() } },
       })
+    } else if (kind === 'restore') {
+      const config = await configPhp.read().once()
+      const instanceId = config?.instanceid
+      if (
+        !config ||
+        typeof instanceId !== 'string' ||
+        !/^\w+$/.test(instanceId)
+      ) {
+        throw new Error('No valid instanceid found in config.php')
+      }
+      const { datadirectory, dbtableprefix: prefix } = config
+      const postgresSub = await getPostgresSub(effects)
+      // Only the local preview cache is excluded from backups.
+      await getPostgresDaemons(effects, postgresSub, getPostgresEnv())
+        .addOneshot('clear-previews', {
+          subcontainer: postgresSub,
+          exec: {
+            command: [
+              'psql',
+              '-U',
+              POSTGRES_USER,
+              '-d',
+              POSTGRES_DB,
+              '-v',
+              'ON_ERROR_STOP=1',
+              '-c',
+              `DO $$ BEGIN
+  IF to_regclass('${prefix}previews') IS NOT NULL THEN
+    -- A location ID identifies a preview in primary object storage.
+    WITH removed AS (
+      DELETE FROM ${prefix}previews
+      WHERE location_id IS NULL
+      RETURNING version_id
+    )
+    DELETE FROM ${prefix}preview_versions AS versions
+    USING removed WHERE versions.id = removed.version_id;
+  END IF;
+END $$;
+DELETE FROM ${prefix}filecache
+WHERE starts_with(path, 'appdata_${instanceId}/preview/')
+  AND storage = (
+    SELECT numeric_id FROM ${prefix}storages WHERE id = 'local::${datadirectory}/'
+  );`,
+            ],
+            user: 'postgres',
+          },
+          requires: ['postgres'],
+        })
+        .runUntilSuccess(300_000)
     }
   },
 )

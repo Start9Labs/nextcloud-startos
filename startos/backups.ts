@@ -36,7 +36,12 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
       backupPath: '/media/startos/backup/volumes/nextcloud/data/',
       backupOptions: {
         // Preserve user homes even when named nextcloud.log.1.
-        exclude: ['+ /nextcloud.log*/', '/nextcloud.log', '/nextcloud.log.1'],
+        exclude: [
+          '+ /nextcloud.log*/',
+          '/nextcloud.log',
+          '/nextcloud.log.1',
+          '/appdata_*/preview/*',
+        ],
       },
     })
     .addSync({

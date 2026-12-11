@@ -1,18 +1,18 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '35.0.4:2',
+  version: '35.0.4:3',
   releaseNotes: {
     en_US:
-      'New Fix Shared Volume Permissions action for local or attached-drive shared volumes whose files Nextcloud lists but cannot open. It widens file permissions and rescans the volume after a restart.',
+      'Backups leave out thumbnails, so they are smaller and faster. After a restore, Nextcloud regenerates thumbnails as you browse.',
     es_ES:
-      'Nueva acción Corregir permisos del volumen compartido para volúmenes locales o de unidades conectadas cuyos archivos Nextcloud muestra pero no puede abrir. Amplía los permisos de archivos y vuelve a escanear el volumen tras reiniciar.',
+      'Las copias de seguridad omiten las miniaturas, por lo que son más pequeñas y rápidas. Tras una restauración, Nextcloud regenera las miniaturas a medida que navega.',
     de_DE:
-      'Neue Aktion Berechtigungen des geteilten Volumes korrigieren für Volumes auf dem Server oder einem angeschlossenen Laufwerk, deren Dateien Nextcloud anzeigt, aber nicht öffnen kann. Sie erweitert die Dateiberechtigungen und scannt das Volume nach einem Neustart erneut.',
+      'Sicherungen lassen Vorschaubilder aus und sind dadurch kleiner und schneller. Nach einer Wiederherstellung erzeugt Nextcloud die Vorschaubilder beim Durchsuchen neu.',
     pl_PL:
-      'Nowa akcja Napraw uprawnienia woluminu współdzielonego dla woluminów lokalnych lub na podłączonych dyskach, których pliki Nextcloud wyświetla, ale nie może ich otworzyć. Rozszerza uprawnienia plików i ponownie skanuje wolumin po restarcie.',
+      'Kopie zapasowe pomijają miniatury, dzięki czemu są mniejsze i szybsze. Po przywróceniu Nextcloud odtwarza miniatury podczas przeglądania.',
     fr_FR:
-      'Nouvelle action Corriger les permissions du volume partagé pour les volumes locaux ou sur un disque connecté dont Nextcloud affiche les fichiers sans pouvoir les ouvrir. Elle élargit les permissions des fichiers et réanalyse le volume après un redémarrage.',
+      'Les sauvegardes omettent les aperçus, ce qui les rend plus petites et plus rapides. Après une restauration, Nextcloud régénère les aperçus au fil de la navigation.',
   },
   migrations: {
     up: async () => {},
