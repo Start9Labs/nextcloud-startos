@@ -36,7 +36,7 @@ verified, tried, and decided belongs in the commit message and the PR body.
 
 - **Keep `guardUpstreamUpgrade` ahead of `versionGraph` in `setupInit`**, because a volume StartOS could not snapshot keeps whatever data version the graph advanced to.
 - **When renaming an action that has a live task, call `sdk.action.clearTask(effects, '<old key>')` in the same release**: the old replay key no longer resolves, so nothing else ever removes the task.
-- **Give a new queued `occ` task matching entries in `ACTION_IDS`, `OCC_ARGS` and `TASK_NOTICE`, plus a conditional health check**, or it is never run or reported.
+- **Give each queued maintenance task a store key, a runner, a `TASK_NOTICE` entry and a conditional health check.**
 - **Edit `startos/fileModels/php.pegjs` and run `npm run regen-parser`; never edit `php-parser.js` by hand.** The build does not read the grammar, so a skipped regeneration still builds and ships the old parser.
 - **Add an external-storage source as an entry in `startos/externalStorage.ts`, a typed `mountDependency` in `main.ts` and a dependency in `startos/dependencies.ts`**: the action and the reconcile pick up everything else from that registry.
 - **Re-read `/entrypoint.sh` when bumping the image**: install and upgrade progress phases key off its log lines, and a reworded line fails nothing.

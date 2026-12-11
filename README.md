@@ -74,7 +74,7 @@ Three volumes.
 
 An external-storage source's volume is mounted into the Nextcloud container as well — NextExplorer's lands at `/mnt/nextexplorer` and FileBrowser Quantum's at `/mnt/filebrowser`, outside the `nextcloud` volume. NextExplorer's volume root is a list of locations rather than one tree, so it gets one `files_external` entry per location and none for the root: `Files` as `/NextExplorer`, and every other top-level directory as `/NextExplorer (<location>)` — its File Browser import lands in a location of its own, as can a service pointed at one, and its Add Location action adds more. The root is never exposed, because it also holds every account's private `_users` tree, hidden directories are skipped as they are in NextExplorer's own Locations list, and a directory `www-data` cannot open yet — one another service has just created under its own uid — is left out until it can. **Only a location that exists gets an entry, `Files` included**: NextExplorer creates it on its first start, and the dependency asks only that NextExplorer be installed, so one that has never run surfaces no `/NextExplorer` folder rather than a broken one. **That mount uses `idmap`** to remap the source's on-disk uid to `www-data`, so Nextcloud simply owns the tree: it reads, writes, and moves files with no permission machinery, and the files it creates land back on disk under the source's own uid so the source can still manage them.
 
-**Every shared volume granted to Nextcloud in StartOS is mounted at `/mnt/volumes/<volume name>`**, read-only or writable as granted, and gets a `files_external` entry of its own (see External Storage under Actions). Granting, revoking, renaming a volume or changing its access restarts the service. A volume that is offline when Nextcloud starts is skipped rather than failing the start: its folder stays in Files and Nextcloud reports it unavailable until a start finds the volume online. A local or attached-drive volume keeps its files' on-disk owners: what Nextcloud creates there is owned by `www-data`, and a file another service created is readable or writable by Nextcloud only if its mode allows it; **Fix Shared Volume Permissions** opens a volume's modes to everyone. A network-share (CIFS) volume presents files as `nobody`, mode `0666`. The server still enforces the share credentials' permissions.
+**Every shared volume granted to Nextcloud in StartOS is mounted at `/mnt/volumes/<volume name>`**, read-only or writable as granted, and gets a `files_external` entry of its own (see External Storage under Actions). Granting, revoking, renaming a volume or changing its access restarts the service. A volume that is offline when Nextcloud starts is skipped rather than failing the start: its folder stays in Files and Nextcloud reports it unavailable until a start finds the volume online. A local or attached-drive volume keeps its files' on-disk owners: what Nextcloud creates there is owned by `www-data`, and a file another service created is readable or writable by Nextcloud only if its mode allows it; **Fix Shared Volume Permissions** widens on-disk modes without changing StartOS grants. A network-share (CIFS) volume presents files as `nobody`, mode `0666`. The server still enforces the share credentials' permissions; the repair does not apply to these volumes.
 
 ## File Models
 
@@ -230,7 +230,7 @@ The wait is a subscription, not a poll. It runs no commands, cannot fail, and re
 - **Disable Maintenance Mode** clears a stuck maintenance flag. Only while running. **Wait first** — brief maintenance mode after an update or a restart is normal, and Post-Update Maintenance and Repair hold it for their whole run. This is for when it has outlasted those, or when their health check has shown _no output_ for over an hour. It carries a warning, so StartOS asks for confirmation first: it ends maintenance mode even under an update that is still running.
 - **Disable Non-default Apps** turns off every enabled app that Nextcloud does not ship, preserving the bundled set plus Calendar and Contacts. It is the recovery for an app that has made the UI return an Internal Server Error. Apps are disabled one at a time, and the result lists any that could not be — a fataling app is exactly what this action targets, so its own failure must not hide what did get disabled. Only while running, and **stable apps must be re-enabled individually afterwards.**
 - **Scan Files** rebuilds the file-cache index, which is what makes files added outside Nextcloud — over WebDAV's back door, rsync, or an external-storage mount — appear with correct sizes and turn up in search.
-- **Fix Shared Volume Permissions** runs `chmod -R a+rwX` on one writable shared volume, then `occ files_external:scan` on its entry. It exists because a local or attached-drive volume keeps its files' on-disk owners: files another service saved owner-only (legacy File Browser's `0640`/`0750`, which FileBrowser Quantum keeps when it copies) are listed in Files but fail to open with a 503 "Could not open file", and the folders among them look empty. The scan is what fills those folders in, since a mode change leaves their mtime alone. Only while running, only for volumes granted read/write, and inline rather than queued: it touches one volume, not every user's files. It carries a warning, since it opens everything on the volume to every service granted it and the previous modes are not kept.
+- **Fix Shared Volume Permissions** queues `chmod -R a+rwX` and `occ files_external:scan` for one shared volume on the server or an attached drive. It addresses files and folders saved under another service's uid with restrictive modes (for example, File Browser's `0640`/`0750`), which can cause a 503 when opening a file or make a folder appear empty. The scan refreshes the file cache without relying on directory mtimes. The job checks the current read/write grant and its Nextcloud External Storage entry before changing modes. It does not retain the old modes, change StartOS grants, or run on network shares.
 - **Repair** runs `occ db:add-missing-indices`, then Nextcloud's built-in repair routine including its expensive steps (`maintenance:repair --include-expensive`), against database inconsistencies, stale cache entries, broken shares, and the missing-indices and mimetype-migration warnings in administration settings.
 
 ### App Commands — Download Machine Learning Models for Recognize, Index Media for Memories, Setup Map for Memories
@@ -243,11 +243,11 @@ Three commands belonging to Nextcloud apps you install yourself. Each refuses up
 
 ### Queued tasks, and what "restarts the service" means
 
-Scan Files, Repair, and the three App Commands do not run inline — each records a pending timestamp and returns immediately, and the service restarts so the `long-running-tasks` oneshot picks the work up in the main container. Each carries a warning, so StartOS asks for confirmation before queuing it.
+Scan Files, Repair, Fix Shared Volume Permissions, and the three App Commands queue work and return immediately. Nextcloud restarts to pick up the jobs in the main container. The shared-volume repair runs after external storage is reconciled and is not replayed from a restored Nextcloud backup.
 
 - **Cost:** minutes to hours, plus the restart. The work continues after the action returns.
 - **Repeat safety:** invoking one while it is already queued or running is a no-op that says so. All of the underlying commands are idempotent, so an interrupted run simply resumes on the next start.
-- **Where progress shows.** While one runs it has its own health check on the service's status page. When it finishes, that check disappears — so the durable signal is a **notification**, posted whether it succeeded or failed (post-update maintenance posts one only on failure). A failure's notification carries the exit code and the last sixty lines of output; the full log is in the service logs.
+- **Where progress shows.** While one runs it has its own health check on the service's status page. When it finishes, that check disappears — so the durable signal is a **notification**, posted whether it succeeded or failed (post-update maintenance posts one only on failure). A failure notification carries the reason or the command's exit code and last sixty lines of output.
 
 ### Get Admin Credentials (hidden)
 
@@ -265,7 +265,7 @@ One task, raised at install.
 
 ## Health Checks
 
-Four fixed checks, one while any shared volume is granted, and up to six that appear only while a queued task is running.
+Four fixed checks, one while any shared volume is granted, and up to seven that appear only while a queued task is running.
 
 | Check       | Displayed       | Method               | Grace |
 | ----------- | --------------- | -------------------- | ----- |
@@ -280,7 +280,7 @@ The database check reports `starting` until `pg_isready` succeeds; the cache che
 
 A web-interface failure after the grace period is Nextcloud itself: an app that fails to load, a `config.php` value it rejects, or a database it cannot reach. It names the cause in the service logs. A UI reporting "Update needed — use the command line updater" is the case `finish-upgrade` handles automatically on the next start.
 
-The transient checks — Post-Update Maintenance, Recognize Model Download, Memories Indexing, Memories Map Setup, File Scan, Repair — exist only while their task is pending, and report `loading` with a progress message throughout. During `maintenance:repair` that message is _Maintenance mode: <current step>_. Once the running command has printed nothing for ten minutes, any of them appends _· no output for <time>_ — a silent step is not necessarily a hung one, but hours of silence usually is.
+The transient checks — Post-Update Maintenance, Recognize Model Download, Memories Indexing, Memories Map Setup, File Scan, Repair, Fix Shared Volume Permissions — exist only while their task is pending, and report `loading` with a progress message throughout. During `maintenance:repair` that message is _Maintenance mode: <current step>_. Once the running command has printed nothing for ten minutes, any of them appends _· no output for <time>_ — a silent step is not necessarily a hung one, but hours of silence usually is.
 
 **Shared Volumes** (`shared-volumes`) — present while any shared volume is granted. It names the volumes that mounted and those that were offline when the service started, and fails while any was offline. It is decided at start and checked once; a volume that comes back online appears on the next start.
 
@@ -381,6 +381,7 @@ actions:
   - disable-maintenance # only-running
   - disable-unstable-apps # only-running
   - scan-files # queued; restarts the service
+  - shared-volume-permissions # queued; only-running; writable local or attached drive
   - repair # queued; restarts the service
   - download-models # queued; requires the Recognize app
   - index-memories # queued; requires the Memories app
@@ -402,4 +403,5 @@ health_checks:
   - memories-map-setup # only while that task is pending
   - scan-files # only while that task is pending
   - repair # only while that task is pending
+  - shared-volume-permissions # only while that task is pending
 ```

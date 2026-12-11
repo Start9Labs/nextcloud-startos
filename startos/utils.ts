@@ -3,6 +3,7 @@ import { SubContainer, T, utils } from '@start9labs/start-sdk'
 import { manifest } from './manifest'
 import { i18n } from './i18n'
 import {
+  OccMount,
   SHARED_VOLUME_DATA_DIR,
   sharedVolumeDataDir,
   sharedVolumePath,
@@ -235,6 +236,17 @@ export function getValkeySub(effects: T.Effects) {
     sdk.Mounts.of(),
     'valkey',
   )
+}
+
+export async function listExternalMounts(
+  sub: SubContainer<typeof manifest>,
+  abort: AbortSignal,
+): Promise<OccMount[]> {
+  const { stdout } = await sub.execFail(
+    ['php', 'occ', 'files_external:list', '--output=json'],
+    { user: 'www-data', abort },
+  )
+  return JSON.parse(stdout.toString()) as OccMount[]
 }
 
 export function getNextcloudSub(effects: T.Effects) {

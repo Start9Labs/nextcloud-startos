@@ -1,16 +1,6 @@
 import { FileHelper, z } from '@start9labs/start-sdk'
 import { sdk } from '../sdk'
 
-export const ACTION_IDS = [
-  'postUpdate',
-  'downloadModels',
-  'indexMemories',
-  'indexPlaces',
-  'scanFiles',
-  'repair',
-] as const
-export type ActionId = (typeof ACTION_IDS)[number]
-
 const actionTimestamps = z.looseObject({
   postUpdate: z.number().optional(),
   downloadModels: z.number().optional(),
@@ -18,13 +8,26 @@ const actionTimestamps = z.looseObject({
   indexPlaces: z.number().optional(),
   scanFiles: z.number().optional(),
   repair: z.number().optional(),
+  sharedVolumePermissions: z.number().optional(),
 })
+
+export type ActionId = keyof typeof actionTimestamps.shape
+export type OccTaskId = Exclude<ActionId, 'sharedVolumePermissions'>
+export const ACTION_IDS = Object.keys(actionTimestamps.shape) as ActionId[]
+
+const pendingActions = actionTimestamps.extend({
+  sharedVolumePermissions: z
+    .looseObject({ queuedAt: z.number(), volumeId: z.string() })
+    .optional()
+    .catch(undefined),
+})
+export type PendingActions = z.infer<typeof pendingActions>
 
 const shape = z.looseObject({
   adminPassword: z.string().optional().catch(undefined),
   actions: z
     .looseObject({
-      pending: actionTimestamps.catch({}).default({}),
+      pending: pendingActions.catch({}).default({}),
       completed: actionTimestamps.catch({}).default({}),
     })
     .catch({ pending: {}, completed: {} })
@@ -95,11 +98,12 @@ export type ActionTimestamps = z.infer<typeof actionTimestamps>
  * decide which tasks to run on each chain build.
  */
 export function isPending(
-  pending: ActionTimestamps,
+  pending: PendingActions,
   completed: ActionTimestamps,
   id: ActionId,
 ): boolean {
-  const p = pending[id]
+  const p =
+    id === 'sharedVolumePermissions' ? pending[id]?.queuedAt : pending[id]
   const c = completed[id]
   return p != null && (c == null || c < p)
 }
