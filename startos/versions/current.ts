@@ -1,7 +1,7 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '35.0.4:3',
+  version: '35.0.4:4',
   releaseNotes: {
     en_US:
       'The External Storage action can now give a subfolder of NextExplorer or FileBrowser Quantum a folder of its own in Nextcloud Files, available only to the users you pick.',

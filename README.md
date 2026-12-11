@@ -52,7 +52,7 @@ Three images: PostgreSQL and Valkey upstream and unmodified, and Nextcloud's own
 
 **Run `occ` from the host with `start-cli package attach nextcloud -n nextcloud-sub -u www-data -- php occ <command>`.** It is invoked through `php`, and it runs only as `www-data`.
 
-Seven oneshots run alongside them, in order: `chown` hands any file in the data directory not already owned by `www-data` to it; `pg-recover` clears a stranded `postmaster.pid`; `finish-upgrade` completes a Nextcloud upgrade an interrupted start left half-done; `long-running-tasks` runs whatever `occ` work has been queued; `external-storage` reconciles the mounts; `talk` reconciles Nextcloud Talk's STUN, TURN and signaling settings; `office-suite` reconciles the office connector.
+Eight oneshots run alongside them, in order: `chown` hands any file in the data directory not already owned by `www-data` to it; `pg-recover` clears a stranded `postmaster.pid`; `finish-upgrade` completes a Nextcloud upgrade an interrupted start left half-done; `long-running-tasks` runs whatever `occ` work has been queued; `external-storage` reconciles the mounts; `talk` reconciles Nextcloud Talk's STUN, TURN and signaling settings; `office-suite` reconciles the office connector; `shared-volume-permission-repair` runs a queued **Fix Shared Volume Permissions** once `external-storage` exits.
 
 **The three reconciles wait for `finish-upgrade` and `long-running-tasks` to exit**, because either can hold Nextcloud in maintenance mode, where `occ` refuses their commands and a half-applied change would stay that way until the next start. A setting changed during post-update maintenance or a queued Repair therefore applies once that work finishes, which on a large instance can be hours.
 
@@ -309,13 +309,15 @@ Mixed, and each half is scoped deliberately.
 
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump, authenticating with the `dbpassword` read out of `config.php`.
 - **`main` is copied wholesale** — `store.json`.
-- **Three subpaths of `nextcloud` are synced**: `data/` (user files and app data, except the root-level log files `nextcloud.log` and `nextcloud.log.1`), `config/` (`config.php`), and `custom_apps/` (apps you installed). The rest of the volume — Nextcloud's own code and its built-in `apps/` — is not, because it comes from the image.
+- **Three subpaths of `nextcloud` are synced**: `data/` (user files and app data, except the root-level log files `nextcloud.log` and `nextcloud.log.1` and the contents of the preview cache, `appdata_<instanceid>/preview/`), `config/` (`config.php`), and `custom_apps/` (apps you installed). The rest of the volume — Nextcloud's own code and its built-in `apps/` — is not, because it comes from the image.
 - **External-storage sources are deliberately excluded.** Their files live on the source service's volume, mounted in from outside the synced paths, and that service backs up its own data. Only the mount's configuration and its filecache index travel in the dump, which is enough for the mount to re-link itself on restore.
 - **Shared volumes are excluded too.** Each is a StartOS backup item of its own, and the backup runs with shared mounts disabled. A volume restored from a backup is a new volume, with a new id and no grants: give Nextcloud access to it again, and it appears as a new folder.
 
-**Restore is complete** for everything Nextcloud owns — files, accounts, shares, and installed apps all return. If the restored server publishes different addresses, `trusted_domains` is rebuilt from the live ones on the first start rather than carried over.
+**Restore is complete** for everything Nextcloud owns — files, accounts, shares, and installed apps all return. The local thumbnail cache does not: restore init clears metadata for the previews omitted from the local data volume, and Nextcloud regenerates those thumbnails on demand. It leaves object-store preview metadata untouched. If the restored server publishes different addresses, `trusted_domains` is rebuilt from the live ones on the first start rather than carried over.
 
 ## Limitations and Differences
+
+The package supports local primary storage, not primary object storage. Nextcloud's External Storage mounts are separate from primary storage.
 
 1. **The package re-asserts the settings it enforces in `config.php`.** A hand edit to one of the enforced keys listed above is overwritten — or, for `overwriteprotocol`, removed — the next time the package writes the file. Every other key, modelled or not, keeps whatever you set as long as the shape accepts it.
 2. **Nextcloud's in-app updater is disabled and its update server is unreachable by design.** Updates arrive as new StartOS package versions, and they run during init inside a snapshot so a failed one rolls back. `occ update:check` consequently reports nothing available, whatever upstream has released.
