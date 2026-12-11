@@ -29,7 +29,7 @@ export const manifest = setupManifest({
     },
     valkey: {
       source: {
-        dockerTag: 'valkey/valkey:9.2.0-alpine',
+        dockerTag: 'valkey/valkey:9.2.2-alpine',
       },
       arch: ['x86_64', 'aarch64'],
     },

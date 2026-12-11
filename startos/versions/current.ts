@@ -1,7 +1,7 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '35.0.3:8',
+  version: '35.0.4:1',
   releaseNotes: {
     en_US:
       'Fixes Collabora Online and ONLYOFFICE Docs failing to open or save documents with a Trusted domain error.',
