@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { I18nKey } from './i18n/dictionaries/default'
 
 /**
@@ -268,9 +269,15 @@ export function normalizeSubfolderPath(
   return segments.join('/')
 }
 
-/** The directory a subfolder's `files_external` entry points at. */
-export const subfolderDataDir = (meta: ExternalStorageMeta, path: string) =>
-  `${meta.mountpoint}/${path}`
+export const subfolderSourceMount = (id: ExternalStorageSource) =>
+  `/mnt/nextcloud-subfolder-sources/${id}`
+
+export const subfolderMountRoot = (id: ExternalStorageSource) =>
+  `/mnt/nextcloud-subfolders/${id}`
+
+/** Nextcloud receives a pinned directory, never a path through the source tree. */
+export const subfolderDataDir = (id: ExternalStorageSource, path: string) =>
+  `${subfolderMountRoot(id)}/${createHash('sha256').update(path).digest('hex')}`
 
 /** The drive a normalized subfolder path lies on, or null for a source without drives. */
 export const subfolderDrive = (meta: ExternalStorageMeta, path: string) =>

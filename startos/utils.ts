@@ -8,7 +8,12 @@ import {
   sharedVolumeDataDir,
   sharedVolumePath,
 } from './externalStorage'
+import { execFile } from 'node:child_process'
 import { mkdir, rm, symlink } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { promisify } from 'node:util'
+
+const exec = promisify(execFile)
 
 export const uiPort = 80 as const
 export const NEXTCLOUD_PATH = '/var/www/html' as const
@@ -378,6 +383,48 @@ export function getRandomPassword() {
     charset: 'a-z,A-Z,0-9',
     len: 24,
   })
+}
+
+/** Binds a directory without canonicalizing its source in userspace. */
+export async function pinSubfolderMount(source: string, target: string) {
+  await mkdir(dirname(target), { recursive: true })
+  // The unmounted target must be inaccessible to www-data.
+  await mkdir(target, { mode: 0o000, recursive: true })
+  await exec('start-container', [
+    'bind-mount',
+    '--source',
+    source,
+    '--target',
+    target,
+  ])
+}
+
+/** Requires kernel path lookups beneath the writable mount to reject symlinks. */
+export async function protectSubfolderView(mountpoint: string) {
+  await exec('mount', [
+    '--internal-only',
+    '-o',
+    'remount,bind,rw,nodev,nosuid,noexec,nosymfollow=recursive',
+    '--target',
+    mountpoint,
+  ])
+  const { stdout } = await exec('findmnt', [
+    '--uniq',
+    '--submounts',
+    '--noheadings',
+    '--raw',
+    '--output',
+    'VFS-OPTIONS',
+    '--mountpoint',
+    mountpoint,
+  ])
+  const options = stdout.trim().split('\n').map((line) => line.split(','))
+  if (
+    !options[0]?.includes('rw') ||
+    options.some((line) => !line.includes('nosymfollow'))
+  ) {
+    throw new Error(`Expected a writable nosymfollow mount at ${mountpoint}`)
+  }
 }
 
 /**

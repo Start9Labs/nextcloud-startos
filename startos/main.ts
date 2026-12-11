@@ -24,6 +24,8 @@ import {
   sharedVolumePath,
   subfolderDataDir,
   subfolderDrive,
+  subfolderMountRoot,
+  subfolderSourceMount,
 } from './externalStorage'
 import { configPhp } from './fileModels/config.php'
 import {
@@ -75,6 +77,8 @@ import {
   hpbTurnInterfaceId,
   hpbTurnSecretPath,
   listExternalMounts,
+  pinSubfolderMount,
+  protectSubfolderView,
   TALK_SIGNALING_PATH,
   readDependencySecret,
   readEnabledApps,
@@ -493,20 +497,11 @@ export const main = sdk.setupMain(async ({ effects }) => {
     }
   }
 
-  // Only files owned by UID 1000 map to www-data across these mounts.
-  let mounts = nextcloudMount
-  for (const id of sources) {
-    mounts = mounts.mountDependency<
-      typeof nextexplorerManifest | typeof filebrowserManifest
-    >({
-      dependencyId: id,
-      volumeId: 'data',
-      subpath: null,
-      mountpoint: externalStorageMeta[id].mountpoint,
-      readonly: false,
-      idmap: [{ fromId: 1000, toId: 33 }],
-    })
-  }
+  const mounts = sources.reduce(
+    (mounts, id) =>
+      mountExternalSource(mounts, id, externalStorageMeta[id].mountpoint),
+    nextcloudMount,
+  )
   const nextcloudSub = sdk.SubContainer.of(
     effects,
     { imageId: 'nextcloud' },
@@ -514,6 +509,11 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'nextcloud-sub',
   )
   const nextcloudRoot = await nextcloudSub.rootfs
+  const externalStoragePlan = await prepareExternalStorage(
+    nextcloudSub,
+    sources,
+    subfolders,
+  )
   const mountedVolumes: { id: string; name: string; mounted: boolean }[] = []
   for (const grant of grants) {
     mountedVolumes.push({
@@ -833,7 +833,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
               effects,
               sources,
               users,
-              subfolders,
+              externalStoragePlan,
               volumes,
               configured,
             )
@@ -1656,7 +1656,115 @@ function parseTalkApplied(configured: string): TalkApplied {
   }
 }
 
-type SubfolderTarget = Omit<SubfolderMount, 'path'> & { dataDir: string }
+// Only files owned by UID 1000 map to www-data across these mounts.
+function mountExternalSource(
+  mounts: typeof nextcloudMount,
+  id: ExternalStorageSource,
+  mountpoint: string,
+) {
+  return mounts.mountDependency<
+    typeof nextexplorerManifest | typeof filebrowserManifest
+  >({
+    dependencyId: id,
+    volumeId: 'data',
+    subpath: null,
+    mountpoint,
+    readonly: false,
+    idmap: [{ fromId: 1000, toId: 33 }],
+  })
+}
+
+type PlannedSubfolder = SubfolderMount & { dataDir: string }
+
+async function pinSubfolders(
+  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
+  id: ExternalStorageSource,
+  targets: PlannedSubfolder[],
+): Promise<string[]> {
+  const source = subfolderSourceMount(id)
+  try {
+    await subc.mount(mountExternalSource(sdk.Mounts.of(), id, source))
+    await protectSubfolderView(await subc.subpath(source))
+  } catch (e) {
+    console.error(
+      `external-storage: subfolder view for ${id} unavailable: ${e}`,
+    )
+    return []
+  }
+
+  const pinned: string[] = []
+  for (const { path, dataDir } of targets) {
+    try {
+      await subc.execFail(['mkdir', '-p', '--', path], {
+        user: 'www-data',
+        cwd: source,
+      })
+      await pinSubfolderMount(
+        await subc.subpath(`${source}/${path}`),
+        await subc.subpath(dataDir),
+      )
+      pinned.push(dataDir)
+    } catch (e) {
+      console.error(`external-storage: could not pin ${id}/${path}: ${e}`)
+    }
+  }
+  return pinned
+}
+
+async function prepareExternalStorage(
+  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
+  sources: ExternalStorageSource[],
+  subfoldersBySource: Record<string, SubfolderMount[]>,
+) {
+  // Null means unreadable, not empty; reconciliation must retain those mounts.
+  const drives: Partial<Record<ExternalStorageSource, string[] | null>> = {}
+  const desiredSubfolders: Partial<
+    Record<ExternalStorageSource, PlannedSubfolder[]>
+  > = {}
+  const pinnedSubfolders = new Set<string>()
+  for (const id of [...sources].sort()) {
+    const meta = externalStorageMeta[id]
+    if (meta.drives) {
+      try {
+        const { stdout } = await subc.execFail(
+          // prettier-ignore
+          [
+            'find', meta.mountpoint,
+            '-mindepth', '1', '-maxdepth', '1',
+            '-type', 'd', '-readable', '-executable',
+            '-printf', '%f\\0',
+          ],
+          { user: 'www-data' },
+        )
+        drives[id] = drivesOf(meta, stdout.toString().split('\0'))
+      } catch (e) {
+        drives[id] = null
+        console.error(
+          `external-storage: could not read the drives of ${id}: ${e}`,
+        )
+        continue
+      }
+    }
+    const found = drives[id]
+    const targets = (subfoldersBySource[id] ?? [])
+      .filter(({ path }) => {
+        const drive = subfolderDrive(meta, path)
+        return drive === null || found?.includes(drive)
+      })
+      .map((sub) => ({
+        ...sub,
+        dataDir: subfolderDataDir(id, sub.path),
+        users: normalizeStorageUsers(sub.users),
+      }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    if (!targets.length) continue
+    desiredSubfolders[id] = targets
+    for (const dataDir of await pinSubfolders(subc, id, targets)) {
+      pinnedSubfolders.add(dataDir)
+    }
+  }
+  return { drives, desiredSubfolders, pinnedSubfolders }
+}
 
 /** A partial reconciliation must retry even if the desired configuration reverts. */
 async function reconcileExternalStorage(
@@ -1665,68 +1773,17 @@ async function reconcileExternalStorage(
   effects: T.Effects,
   desired: ExternalStorageSource[],
   usersBySource: Record<string, string[]>,
-  subfoldersBySource: Record<string, SubfolderMount[]>,
+  plan: Awaited<ReturnType<typeof prepareExternalStorage>>,
   volumes: SharedVolumeEntry[],
   configured: string,
 ): Promise<void> {
   const enabled = [...desired].sort()
   const usersFor = (id: ExternalStorageSource) =>
     normalizeStorageUsers(usersBySource[id])
-  // The drives at the top of each selected multi-drive source's volume. Read
-  // on every build, ahead of the signature check, because a drive appears and
-  // disappears with no change to the selection: one `find`, no PHP. Null when
-  // the volume could not be read, which must never be taken for "no drives" —
-  // that would delete every drive's mount, and with it the folder name and the
-  // sharing option an admin may have set on it.
-  const drives: Partial<Record<ExternalStorageSource, string[] | null>> = {}
-  for (const id of enabled) {
-    const meta = externalStorageMeta[id]
-    if (!meta.drives) continue
-    const res = await subc.exec(
-      // Only what www-data can open: a drive another service has just made
-      // under its own uid would otherwise surface as a broken folder.
-      // prettier-ignore
-      [
-        'find', meta.mountpoint,
-        '-mindepth', '1', '-maxdepth', '1',
-        '-type', 'd', '-readable', '-executable',
-        '-printf', '%f\\0',
-      ],
-      { user: 'www-data' },
-    )
-    if (res.exitCode === 0) {
-      drives[id] = drivesOf(meta, res.stdout.toString().split('\0'))
-    } else {
-      drives[id] = null
-      console.error(
-        `external-storage: could not read the drives of ${id}: ${res.stderr.toString()}`,
-      )
-    }
-  }
+  const { drives, desiredSubfolders, pinnedSubfolders } = plan
   const foundDrives = Object.fromEntries(
     enabled.flatMap((id) => (drives[id] ? [[id, drives[id]]] : [])),
   )
-  const desiredSubfolders: Partial<
-    Record<ExternalStorageSource, SubfolderTarget[]>
-  > = {}
-  for (const id of enabled) {
-    const meta = externalStorageMeta[id]
-    const found = drives[id]
-    const targets = (subfoldersBySource[id] ?? [])
-      .filter(({ path }) => {
-        const drive = subfolderDrive(meta, path)
-        return drive === null || found?.includes(drive)
-      })
-      .map(({ path, mountPoint, users }) => ({
-        dataDir: subfolderDataDir(meta, path),
-        mountPoint,
-        users: normalizeStorageUsers(users),
-      }))
-      .sort((a, b) =>
-        a.dataDir < b.dataDir ? -1 : a.dataDir > b.dataDir ? 1 : 0,
-      )
-    if (targets.length) desiredSubfolders[id] = targets
-  }
   const hasSubfolders = Object.keys(desiredSubfolders).length > 0
   // `v` bumps whenever the applied semantics change, so an existing install
   // re-reconciles once on upgrade even if the selection itself is unchanged
@@ -1940,7 +1997,7 @@ async function reconcileExternalStorage(
   ): Promise<boolean> => {
     const wanted = desiredSubfolders[id] ?? []
     const wantedDirs = new Set(wanted.map(({ dataDir }) => dataDir))
-    const prefix = `${externalStorageMeta[id].mountpoint}/`
+    const prefix = `${subfolderMountRoot(id)}/`
     const retained = new Map<string, OccMount>()
     const occupiedDirs = new Set<string>()
     const occupiedFolders = new Set<string>()
@@ -1968,6 +2025,10 @@ async function reconcileExternalStorage(
 
     for (const { dataDir, mountPoint, users } of wanted) {
       if (abort.aborted) return false
+      if (!pinnedSubfolders.has(dataDir)) {
+        ok = false
+        continue
+      }
       const mount = retained.get(dataDir)
       if (
         !mount &&
@@ -1979,30 +2040,6 @@ async function reconcileExternalStorage(
         ok = false
         continue
       }
-      const mkdir = await subc.exec(['mkdir', '-p', dataDir], {
-        user: 'www-data',
-        abort,
-      })
-      if (mkdir.exitCode !== 0) {
-        console.error(
-          `external-storage: could not create ${dataDir}: ${mkdir.stderr.toString()}`,
-        )
-        ok = false
-        continue
-      }
-      // Nextcloud's Local storage trusts the resolved root of its entry.
-      const real = await subc.exec(['realpath', '-e', dataDir], {
-        user: 'www-data',
-        abort,
-      })
-      if (real.exitCode !== 0 || real.stdout.toString().trim() !== dataDir) {
-        console.error(
-          `external-storage: refusing ${dataDir}, which resolves elsewhere: ${real.stdout.toString().trim()} ${real.stderr.toString()}`,
-        )
-        ok = false
-        continue
-      }
-      if (abort.aborted) return false
       if (
         !(await ensureMount(
           mount,
