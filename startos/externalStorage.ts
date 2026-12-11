@@ -138,10 +138,11 @@ export function drivesOf(
   return [...new Set(topLevelDirs)].filter((name) => isDrive(meta, name)).sort()
 }
 
-/** The fields of a `files_external:list` row that identify a drive's entry. */
+/** The fields of a `files_external:list` row used to identify an entry. */
 export type ExternalMountRow = {
   storage?: string
   configuration?: { datadir?: string }
+  options?: Record<string, unknown>
 }
 
 export type OccMount = ExternalMountRow & {
@@ -149,7 +150,6 @@ export type OccMount = ExternalMountRow & {
   mount_point: string
   applicable_users?: string[]
   applicable_groups?: string[]
-  options?: Record<string, unknown>
 }
 
 export const LOCAL_STORAGE = '\\OC\\Files\\Storage\\Local'
@@ -192,6 +192,7 @@ export const sharedVolumeDataDir = (id: string) =>
 
 /** The volume id owned by a package-managed Local entry. */
 export function sharedVolumeId(m: ExternalMountRow): string | null {
+  if (ownedSubfolderDir(m) !== null) return null
   const dir = mountDataDir(m)
   if (!dir?.startsWith(sharedVolumeDataPrefix)) return null
   const id = dir.slice(sharedVolumeDataPrefix.length)
@@ -236,8 +237,8 @@ export type SharedVolumeEntry = {
 export type SubfolderMount = {
   /** Relative to the source's `mountpoint`; a drive source's starts with the drive. */
   path: string
-  /** The Files folder name, without the leading slash. */
-  name: string
+  /** The canonical absolute folder in Nextcloud Files. */
+  mountPoint: string
   /** Nextcloud users the folder is available to; empty means all users. */
   users: string[]
 }
@@ -267,9 +268,12 @@ export function normalizeSubfolderPath(
   return segments.join('/')
 }
 
-/** The directory a subfolder's `files_external` entry points at. */
-export const subfolderDataDir = (meta: ExternalStorageMeta, path: string) =>
-  `${meta.mountpoint}/${path}`
+/** Subfolder entries must use the dependency view that refuses symlinks. */
+export const subfolderMountRoot = (id: ExternalStorageSource) =>
+  `/mnt/nextcloud-subfolders/${id}`
+
+export const subfolderDataDir = (id: ExternalStorageSource, path: string) =>
+  `${subfolderMountRoot(id)}/${path}`
 
 /** The drive a normalized subfolder path lies on, or null for a source without drives. */
 export const subfolderDrive = (meta: ExternalStorageMeta, path: string) =>
@@ -281,7 +285,22 @@ export const subfolderDrive = (meta: ExternalStorageMeta, path: string) =>
  */
 export function subfolderMountPoint(name: string): string | null {
   const label = name.normalize().trim()
-  if (!label || label.includes('/') || /[\\\x00-\x1f]/.test(label)) return null
+  if (
+    !label ||
+    label === '.' ||
+    label === '..' ||
+    label.includes('/') ||
+    /[\\\x00-\x1f]/.test(label)
+  )
+    return null
   const folder = `/${label}`
   return isSourceFolder(folder) ? null : folder
+}
+
+/** Set only on import. A matching directory does not confer ownership. */
+export const SUBFOLDER_OWNER = 'start9_subfolder_dir'
+
+export function ownedSubfolderDir(mount: ExternalMountRow): string | null {
+  const dir = mount.options?.[SUBFOLDER_OWNER]
+  return typeof dir === 'string' ? dir : null
 }

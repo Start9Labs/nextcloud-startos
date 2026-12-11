@@ -8,7 +8,11 @@ import {
   sharedVolumeDataDir,
   sharedVolumePath,
 } from './externalStorage'
+import { execFile } from 'node:child_process'
 import { mkdir, rm, symlink } from 'node:fs/promises'
+import { promisify } from 'node:util'
+
+const exec = promisify(execFile)
 
 export const uiPort = 80 as const
 export const NEXTCLOUD_PATH = '/var/www/html' as const
@@ -378,6 +382,34 @@ export function getRandomPassword() {
     charset: 'a-z,A-Z,0-9',
     len: 24,
   })
+}
+
+/** Refuses symlink traversal beneath a subfolder dependency mount. */
+export async function protectSubfolderView(mountpoint: string) {
+  await exec('mount', [
+    '--internal-only',
+    '-o',
+    'remount,bind,rw,nodev,nosuid,noexec,nosymfollow=recursive',
+    '--target',
+    mountpoint,
+  ])
+  const { stdout } = await exec('findmnt', [
+    '--uniq',
+    '--submounts',
+    '--noheadings',
+    '--raw',
+    '--output',
+    'VFS-OPTIONS',
+    '--mountpoint',
+    mountpoint,
+  ])
+  const options = stdout.trim().split('\n').map((line) => line.split(','))
+  if (
+    !options[0].includes('rw') ||
+    options.some((o) => !o.includes('nosymfollow'))
+  ) {
+    throw new Error(`Expected a writable nosymfollow mount at ${mountpoint}`)
+  }
 }
 
 /**

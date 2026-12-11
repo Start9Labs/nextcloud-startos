@@ -190,6 +190,7 @@ export default {
     223: '"${path}" no es una carpeta dentro de una ubicación de ${source}',
     224: '"${path}" no es una carpeta dentro de ${source}',
     225: '"${path}" aparece dos veces',
+    226: 'Selecciona al menos un usuario.',
   },
   de_DE: {
     0: 'Starte Nextcloud...',
@@ -380,6 +381,7 @@ export default {
     223: '"${path}" ist kein Ordner innerhalb eines Speicherorts von ${source}',
     224: '"${path}" ist kein Ordner innerhalb von ${source}',
     225: '"${path}" ist doppelt aufgeführt',
+    226: 'Wählen Sie mindestens einen Benutzer aus.',
   },
   pl_PL: {
     0: 'Uruchamianie Nextcloud...',
@@ -570,6 +572,7 @@ export default {
     223: '"${path}" nie jest folderem w lokalizacji ${source}',
     224: '"${path}" nie jest folderem wewnątrz ${source}',
     225: '"${path}" występuje dwukrotnie',
+    226: 'Wybierz przynajmniej jednego użytkownika.',
   },
   fr_FR: {
     0: 'Démarrage de Nextcloud...',
@@ -760,5 +763,6 @@ export default {
     223: "« ${path} » n'est pas un dossier dans un emplacement de ${source}",
     224: "« ${path} » n'est pas un dossier dans ${source}",
     225: '« ${path} » figure deux fois',
+    226: 'Sélectionnez au moins un utilisateur.',
   },
 } satisfies Record<string, LangDict>

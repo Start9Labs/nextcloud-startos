@@ -262,6 +262,7 @@ const dict = {
   '"${path}" is not a folder inside a ${source} location': 223,
   '"${path}" is not a folder inside ${source}': 224,
   '"${path}" is listed twice': 225,
+  'Select at least one user.': 226,
 } as const
 
 /**

@@ -8,6 +8,7 @@ import {
   LOCAL_STORAGE,
   OccMount,
   SharedVolumeEntry,
+  SUBFOLDER_OWNER,
   SubfolderMount,
   driveDataDir,
   driveMountPoint,
@@ -16,13 +17,14 @@ import {
   externalStorageMeta,
   mountDataDir,
   normalizeStorageUsers,
+  ownedSubfolderDir,
   sharedVolumeDataDir,
   sharedVolumeFolder,
   sharedVolumeId,
   sharedVolumePath,
   subfolderDataDir,
   subfolderDrive,
-  subfolderMountPoint,
+  subfolderMountRoot,
 } from './externalStorage'
 import { configPhp } from './fileModels/config.php'
 import {
@@ -74,6 +76,7 @@ import {
   hpbTurnInterfaceId,
   hpbTurnSecretPath,
   listExternalMounts,
+  protectSubfolderView,
   TALK_SIGNALING_PATH,
   readDependencySecret,
   readEnabledApps,
@@ -492,34 +495,24 @@ export const main = sdk.setupMain(async ({ effects }) => {
     }
   }
 
-  // Mount each selected source's volume into Nextcloud's container, read-write.
-  // `idmap` remaps the source's on-disk uid to www-data (33) across the userns
-  // boundary, so Nextcloud simply OWNS the mounted tree — it traverses, reads,
-  // writes and MOVES files with no permission machinery, and files it creates
-  // land back on disk as the source's uid so the source can manage them too.
+  // Only files owned by UID 1000 map to www-data across these mounts.
   let mounts = nextcloudMount
-  if (sources.includes('nextexplorer')) {
-    mounts = mounts.mountDependency<typeof nextexplorerManifest>({
-      dependencyId: 'nextexplorer',
-      volumeId: 'data',
-      subpath: null,
-      mountpoint: externalStorageMeta.nextexplorer.mountpoint,
-      readonly: false,
-      idmap: [{ fromId: 1000, toId: 33 }],
-    })
-  }
-  if (sources.includes('filebrowser')) {
-    mounts = mounts.mountDependency<typeof filebrowserManifest>({
-      dependencyId: 'filebrowser',
-      volumeId: 'data',
-      subpath: null,
-      mountpoint: externalStorageMeta.filebrowser.mountpoint,
-      readonly: false,
-      // FileBrowser Quantum writes files as uid 1000 (`user`) → www-data (33). Files
-      // other services drop into FB's volume under a different uid surface as
-      // `nobody` until those services idmap their FB mount to 1000 as well.
-      idmap: [{ fromId: 1000, toId: 33 }],
-    })
+  const protectedViews = sources.filter((id) => subfolders[id]?.length)
+  for (const id of sources) {
+    const mountpoints = [externalStorageMeta[id].mountpoint]
+    if (protectedViews.includes(id)) mountpoints.push(subfolderMountRoot(id))
+    for (const mountpoint of mountpoints) {
+      mounts = mounts.mountDependency<
+        typeof nextexplorerManifest | typeof filebrowserManifest
+      >({
+        dependencyId: id,
+        volumeId: 'data',
+        subpath: null,
+        mountpoint,
+        readonly: false,
+        idmap: [{ fromId: 1000, toId: 33 }],
+      })
+    }
   }
   const nextcloudSub = sdk.SubContainer.of(
     effects,
@@ -528,6 +521,11 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'nextcloud-sub',
   )
   const nextcloudRoot = await nextcloudSub.rootfs
+  for (const id of protectedViews) {
+    await protectSubfolderView(
+      await nextcloudSub.subpath(subfolderMountRoot(id)),
+    )
+  }
   const mountedVolumes: { id: string; name: string; mounted: boolean }[] = []
   for (const grant of grants) {
     mountedVolumes.push({
@@ -1670,6 +1668,8 @@ function parseTalkApplied(configured: string): TalkApplied {
   }
 }
 
+type SubfolderTarget = Omit<SubfolderMount, 'path'> & { dataDir: string }
+
 /** A partial reconciliation must retry even if the desired configuration reverts. */
 async function reconcileExternalStorage(
   subc: Awaited<ReturnType<typeof getNextcloudSub>>,
@@ -1718,24 +1718,28 @@ async function reconcileExternalStorage(
   const foundDrives = Object.fromEntries(
     enabled.flatMap((id) => (drives[id] ? [[id, drives[id]]] : [])),
   )
-  // A subfolder on a drive that is missing waits for the drive, which changes
-  // the signature when it appears.
-  const subfoldersFor = (id: ExternalStorageSource): SubfolderMount[] => {
+  const desiredSubfolders: Partial<
+    Record<ExternalStorageSource, SubfolderTarget[]>
+  > = {}
+  for (const id of enabled) {
     const meta = externalStorageMeta[id]
-    return (subfoldersBySource[id] ?? [])
-      .filter((sub) => {
-        const drive = subfolderDrive(meta, sub.path)
-        return drive === null || !!drives[id]?.includes(drive)
+    const found = drives[id]
+    const targets = (subfoldersBySource[id] ?? [])
+      .filter(({ path }) => {
+        const drive = subfolderDrive(meta, path)
+        return drive === null || found?.includes(drive)
       })
-      .map((sub) => ({ ...sub, users: normalizeStorageUsers(sub.users) }))
-      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      .map(({ path, mountPoint, users }) => ({
+        dataDir: subfolderDataDir(id, path),
+        mountPoint,
+        users: normalizeStorageUsers(users),
+      }))
+      .sort((a, b) =>
+        a.dataDir < b.dataDir ? -1 : a.dataDir > b.dataDir ? 1 : 0,
+      )
+    if (targets.length) desiredSubfolders[id] = targets
   }
-  const desiredSubfolders = Object.fromEntries(
-    enabled.flatMap((id) => {
-      const subs = subfoldersFor(id)
-      return subs.length ? [[id, subs]] : []
-    }),
-  )
+  const hasSubfolders = Object.keys(desiredSubfolders).length > 0
   // `v` bumps whenever the applied semantics change, so an existing install
   // re-reconciles once on upgrade even if the selection itself is unchanged
   // (v2: fixed applicable-users handling — see applyApplicable).
@@ -1746,17 +1750,18 @@ async function reconcileExternalStorage(
     // Present only with a multi-drive source selected, so every other install
     // keeps the signature it already recorded.
     ...(Object.keys(foundDrives).length ? { drives: foundDrives } : {}),
-    ...(Object.keys(desiredSubfolders).length
-      ? { subfolders: desiredSubfolders }
-      : {}),
+    ...(hasSubfolders ? { subfolders: desiredSubfolders } : {}),
     ...(volumes.length ? { volumes } : {}),
   })
   // Treat a never-written signature ('') as "nothing selected" so a fresh
   // install with no selection short-circuits with zero occ calls (and never
   // touches a /FileBrowser mount a user may have created by hand).
   const emptySig = JSON.stringify({ v: 2, sources: [], users: {} })
-  if (desiredSig === (configured || emptySig) || abort.aborted) return
-  await storeJson.merge(effects, { externalStoragesConfigured: 'pending' })
+  const signatureChanged = desiredSig !== (configured || emptySig)
+  if ((!signatureChanged && !hasSubfolders) || abort.aborted) return
+  if (signatureChanged) {
+    await storeJson.merge(effects, { externalStoragesConfigured: 'pending' })
+  }
 
   const occ = (args: string[]) =>
     subc.exec(['php', 'occ', ...args], { user: 'www-data' })
@@ -1838,7 +1843,7 @@ async function reconcileExternalStorage(
     ncMountPoint: string,
     dataDir: string,
     wanted: string[],
-    options: Record<string, number | boolean> = {},
+    options: Record<string, string | number | boolean> = {},
   ): Promise<boolean> => {
     const to = wanted.length ? wanted.join(', ') : 'all users'
     // Rescan on access so out-of-band writes by the source service appear in
@@ -1941,40 +1946,54 @@ async function reconcileExternalStorage(
     return res.exitCode === 0
   }
 
-  const owned = new Set(
-    (await storeJson.read((s) => s.externalStorageSubfoldersOwned).once()) ??
-      [],
-  )
-  const recordOwned = () =>
-    storeJson.merge(effects, { externalStorageSubfoldersOwned: [...owned] })
-
-  // Ownership is recorded before an entry is created and dropped only once it
-  // is deleted, so an interrupted reconcile never orphans or adopts one.
   const reconcileSubfolders = async (
     id: ExternalStorageSource,
     listed: OccMount[],
   ): Promise<boolean> => {
-    const meta = externalStorageMeta[id]
-    const wanted = desired.includes(id) ? subfoldersFor(id) : []
-    const wantedDirs = new Set(
-      wanted.map((sub) => subfolderDataDir(meta, sub.path)),
-    )
+    const wanted = desiredSubfolders[id] ?? []
+    const wantedDirs = new Set(wanted.map(({ dataDir }) => dataDir))
+    const prefix = `${subfolderMountRoot(id)}/`
+    const retained = new Map<string, OccMount>()
+    const occupiedDirs = new Set<string>()
+    const occupiedFolders = new Set<string>()
     let ok = true
-    for (const sub of wanted) {
+    for (const mount of listed) {
       if (abort.aborted) return false
-      const dataDir = subfolderDataDir(meta, sub.path)
-      const folder = subfolderMountPoint(sub.name)
-      if (!folder) {
-        console.error(`external-storage: invalid folder name "${sub.name}"`)
+      const ownedDir = ownedSubfolderDir(mount)
+      const actualDir = mountDataDir(mount)
+      if (ownedDir === null) {
+        occupiedFolders.add(mount.mount_point)
+        if (actualDir !== null) occupiedDirs.add(actualDir)
+        continue
+      }
+      if (!ownedDir.startsWith(prefix)) continue
+      if (
+        wantedDirs.has(ownedDir) &&
+        actualDir === ownedDir &&
+        !retained.has(ownedDir)
+      ) {
+        retained.set(ownedDir, mount)
+      } else if (!(await deleteMount(mount))) {
+        ok = false
+      }
+    }
+
+    for (const { dataDir, mountPoint, users } of wanted) {
+      if (abort.aborted) return false
+      const mount = retained.get(dataDir)
+      if (
+        !mount &&
+        (occupiedDirs.has(dataDir) || occupiedFolders.has(mountPoint))
+      ) {
+        console.error(
+          `external-storage: ${mountPoint} or ${dataDir} is already used by another mount`,
+        )
         ok = false
         continue
       }
-      if (!owned.has(dataDir)) {
-        owned.add(dataDir)
-        await recordOwned()
-      }
       const mkdir = await subc.exec(['mkdir', '-p', dataDir], {
         user: 'www-data',
+        abort,
       })
       if (mkdir.exitCode !== 0) {
         console.error(
@@ -1983,35 +2002,28 @@ async function reconcileExternalStorage(
         ok = false
         continue
       }
-      const mount = listed.find((m) => mountDataDir(m) === dataDir)
-      if (mount && mount.mount_point !== folder) {
-        if (!(await renameMount(mount, folder))) {
-          ok = false
-          continue
-        }
-      }
-      if (!(await ensureMount(mount, folder, dataDir, sub.users))) ok = false
-    }
-    const prefix = `${meta.mountpoint}/`
-    for (const m of listed) {
-      const dir = mountDataDir(m)
-      if (!dir?.startsWith(prefix) || !owned.has(dir) || wantedDirs.has(dir))
+      if (abort.aborted) return false
+      if (
+        !(await ensureMount(
+          mount,
+          mount?.mount_point ?? mountPoint,
+          dataDir,
+          users,
+          mount ? {} : { [SUBFOLDER_OWNER]: dataDir },
+        ))
+      ) {
+        ok = false
         continue
-      if (await deleteMount(m)) {
-        owned.delete(dir)
-        await recordOwned()
-      } else {
+      }
+      if (!mount || mount.mount_point === mountPoint) continue
+      if (occupiedFolders.has(mountPoint)) {
+        console.error(
+          `external-storage: ${mountPoint} is already used by another mount`,
+        )
+        ok = false
+      } else if (!(await renameMount(mount, mountPoint))) {
         ok = false
       }
-    }
-    const listedDirs = new Set(listed.map(mountDataDir))
-    const gone = [...owned].filter(
-      (dir) =>
-        dir.startsWith(prefix) && !wantedDirs.has(dir) && !listedDirs.has(dir),
-    )
-    if (gone.length) {
-      for (const dir of gone) owned.delete(dir)
-      await recordOwned()
     }
     return ok
   }
@@ -2023,18 +2035,21 @@ async function reconcileExternalStorage(
     const meta = externalStorageMeta[id]
     const { ncMountPoint, dataDir } = meta
     const selected = desired.includes(id)
+    if (!signatureChanged && !desiredSubfolders[id]) continue
     try {
       const found = selected && meta.drives ? drives[id] : []
       if (found == null) {
         allOk = false
         continue
       }
-      const listed = await listMounts()
-      if (!listed) {
+      const mounts = await listMounts()
+      if (!mounts) {
         allOk = false
         continue
       }
-      if (!(await reconcileSubfolders(id, listed))) allOk = false
+      if (!(await reconcileSubfolders(id, mounts))) allOk = false
+      if (!signatureChanged) continue
+      const listed = mounts.filter((mount) => ownedSubfolderDir(mount) === null)
       if (!meta.drives) {
         const matched = listed.filter((m) => mountDataDir(m) === dataDir)
         if (selected) {
@@ -2074,7 +2089,7 @@ async function reconcileExternalStorage(
     }
   }
 
-  if (abort.aborted) return
+  if (abort.aborted || !signatureChanged) return
   if (
     !(await reconcileSharedVolumes(
       abort,

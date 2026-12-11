@@ -127,25 +127,68 @@ const subfolderList = (id: ExternalStorageSource) => {
   )
 }
 
-type SubfolderInput = { path: string; name: string; access: UnionVal }
-
-// The union value <-> stored (enabled + users) translation.
-type UnionVal =
-  | { selection: 'off'; value: {} }
+type AccessSelection =
   | { selection: 'all'; value: {} }
   | { selection: 'specific'; value: { users: string[] } }
-const toUnion = (enabled: boolean, users: string[]): UnionVal =>
-  !enabled
-    ? { selection: 'off', value: {} }
-    : users.length === 0
-      ? { selection: 'all', value: {} }
-      : { selection: 'specific', value: { users } }
-const toState = (u: { selection: string; value: { users?: string[] } }) =>
-  u.selection === 'all'
-    ? { enabled: true, users: [] as string[] }
-    : u.selection === 'specific'
-      ? { enabled: true, users: u.value.users ?? [] }
-      : { enabled: false, users: [] as string[] }
+type UnionVal = AccessSelection | { selection: 'off'; value: {} }
+type SubfolderInput = { path: string; name: string; access: AccessSelection }
+
+const accessSelection = (users: string[]): AccessSelection =>
+  users.length === 0
+    ? { selection: 'all', value: {} }
+    : { selection: 'specific', value: { users } }
+
+function accessUsers(access: AccessSelection): string[] {
+  if (access.selection === 'all') return []
+  const users = normalizeStorageUsers(access.value.users)
+  if (!users.length) throw new Error(i18n('Select at least one user.'))
+  return users
+}
+
+function parseSubfolders(
+  id: ExternalStorageSource,
+  items: SubfolderInput[],
+): SubfolderMount[] {
+  const meta = externalStorageMeta[id]
+  const paths = new Set<string>()
+  return items.map((sub) => {
+    const path = normalizeSubfolderPath(meta, sub.path)
+    if (!path) {
+      const params = { path: sub.path, source: i18n(meta.label) }
+      throw new Error(
+        meta.drives
+          ? i18n('"${path}" is not a folder inside a ${source} location', params)
+          : i18n('"${path}" is not a folder inside ${source}', params),
+      )
+    }
+    if (paths.has(path)) {
+      throw new Error(i18n('"${path}" is listed twice', { path: sub.path }))
+    }
+    paths.add(path)
+
+    const mountPoint = subfolderMountPoint(sub.name)
+    if (!mountPoint) {
+      throw new Error(
+        i18n('"${name}" cannot be used as a folder name', { name: sub.name }),
+      )
+    }
+    return { path, mountPoint, users: accessUsers(sub.access) }
+  })
+}
+
+function requireDistinctFolders(subfolders: SubfolderMount[]) {
+  const folders = new Set<string>()
+  for (const { mountPoint } of subfolders) {
+    if (folders.has(mountPoint)) {
+      throw new Error(
+        i18n('Two subfolders use the folder name "${name}"', {
+          name: mountPoint.slice(1),
+        }),
+      )
+    }
+    folders.add(mountPoint)
+  }
+}
 
 // The registered sources whose backing service is currently installed — only
 // these are offered in the form, so uninstalled services never clutter it.
@@ -206,20 +249,24 @@ export const externalStorage = sdk.Action.withInput(
     const volumeUsers =
       (await storeJson.read((s) => s.sharedVolumeUsers).const(effects)) ?? {}
     const subfolders =
-      (await storeJson
-        .read((s) => s.externalStorageSubfolders)
-        .const(effects)) ?? {}
+      (await storeJson.read((s) => s.externalStorageSubfolders).const(effects)) ??
+      {}
     return {
       ...Object.fromEntries(
         ids.flatMap((id) => [
-          [id, toUnion(sources.includes(id), users[id] ?? [])],
+          [
+            id,
+            sources.includes(id)
+              ? accessSelection(users[id] ?? [])
+              : { selection: 'off', value: {} },
+          ],
           [
             subfoldersKey(id),
             (subfolders[id] ?? []).map(
               (sub): SubfolderInput => ({
                 path: sub.path,
-                name: sub.name,
-                access: toUnion(true, sub.users),
+                name: sub.mountPoint.slice(1),
+                access: accessSelection(sub.users),
               }),
             ),
           ],
@@ -228,7 +275,7 @@ export const externalStorage = sdk.Action.withInput(
       ...Object.fromEntries(
         volumes.map((v) => [
           volumeKey(v.id),
-          toUnion(true, volumeUsers[v.id] ?? []),
+          accessSelection(volumeUsers[v.id] ?? []),
         ]),
       ),
     }
@@ -242,64 +289,16 @@ export const externalStorage = sdk.Action.withInput(
     const subfolderChanges: Partial<
       Record<ExternalStorageSource, SubfolderMount[]>
     > = {}
-    const folders = new Set<string>()
-    const current =
-      (await storeJson.read((s) => s.externalStorageSubfolders).once()) ?? {}
-    for (const id of EXTERNAL_STORAGE_SOURCES) {
-      const items = installed.includes(id)
-        ? lists[subfoldersKey(id)]
-        : undefined
-      for (const sub of items ?? current[id] ?? []) {
-        const folder = subfolderMountPoint(sub.name)
-        if (!folder) {
-          throw new Error(
-            i18n('"${name}" cannot be used as a folder name', {
-              name: sub.name,
-            }),
-          )
-        }
-        if (folders.has(folder)) {
-          throw new Error(
-            i18n('Two subfolders use the folder name "${name}"', {
-              name: sub.name,
-            }),
-          )
-        }
-        folders.add(folder)
-      }
-      if (!items) continue
-      const meta = externalStorageMeta[id]
-      const paths = new Set<string>()
-      subfolderChanges[id] = items.map((sub) => {
-        const path = normalizeSubfolderPath(meta, sub.path)
-        if (!path) {
-          throw new Error(
-            meta.drives
-              ? i18n('"${path}" is not a folder inside a ${source} location', {
-                  path: sub.path,
-                  source: i18n(meta.label),
-                })
-              : i18n('"${path}" is not a folder inside ${source}', {
-                  path: sub.path,
-                  source: i18n(meta.label),
-                }),
-          )
-        }
-        if (paths.has(path)) {
-          throw new Error(i18n('"${path}" is listed twice', { path: sub.path }))
-        }
-        paths.add(path)
-        return {
-          path,
-          name: sub.name.normalize().trim(),
-          users: normalizeStorageUsers(toState(sub.access).users),
-        }
-      })
+    for (const id of installed) {
+      const items = lists[subfoldersKey(id)]
+      if (items) subfolderChanges[id] = parseSubfolders(id, items)
     }
     const volumeUserChanges: Record<string, string[]> = {}
     for (const { id } of await sdk.getSharedVolumes(effects).once()) {
-      const u = dropdowns[volumeKey(id)]
-      if (u) volumeUserChanges[id] = toState(u).users
+      const access = dropdowns[volumeKey(id)]
+      if (access && access.selection !== 'off') {
+        volumeUserChanges[id] = accessUsers(access)
+      }
     }
 
     // Omitted fields cannot change volume access or disable an installed source.
@@ -313,18 +312,23 @@ export const externalStorage = sdk.Action.withInput(
           if (s.externalStorages.includes(id)) externalStorages.push(id)
           continue
         }
-        const state = toState(u)
-        if (state.enabled) externalStorages.push(id)
-        externalStorageUsers[id] = state.users
+        if (u.selection === 'off') {
+          externalStorageUsers[id] = []
+          continue
+        }
+        externalStorages.push(id)
+        externalStorageUsers[id] = accessUsers(u)
       }
+      const externalStorageSubfolders = {
+        ...s.externalStorageSubfolders,
+        ...subfolderChanges,
+      }
+      requireDistinctFolders(Object.values(externalStorageSubfolders).flat())
       return {
         ...s,
         externalStorages,
         externalStorageUsers,
-        externalStorageSubfolders: {
-          ...s.externalStorageSubfolders,
-          ...subfolderChanges,
-        },
+        externalStorageSubfolders,
         sharedVolumeUsers: { ...s.sharedVolumeUsers, ...volumeUserChanges },
       }
     })

@@ -57,16 +57,13 @@ const shape = z.looseObject({
       z.array(
         z.looseObject({
           path: z.string(),
-          name: z.string(),
-          users: z.array(z.string()).catch([]).default([]),
+          mountPoint: z.string(),
+          users: z.array(z.string()),
         }),
       ),
     )
     .catch({})
     .default({}),
-  // Data directories of the subfolder entries this package created. Only these
-  // are ever deleted, so an admin's own entry on a subfolder survives.
-  externalStorageSubfoldersOwned: z.array(z.string()).catch([]).default([]),
   // Shared volume id -> the Nextcloud users its folder is available to. Empty or
   // absent means all users. DESIRED state: written by the `external-storage`
   // action, read reactively in setupMain.
