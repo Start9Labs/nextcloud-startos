@@ -206,7 +206,7 @@ Surfaces files from another StartOS service or a shared volume through Nextcloud
 Selects the document server that opens office files — Collabora Online, ONLYOFFICE Docs, or none. Collabora is labelled recommended in the form and is the right answer for most installs; the trade-off is set out in `instructions.md` under **Which one to choose**, and rests on a measured round-trip rather than a marketing claim: both engines preserve text, tables, images, links, footnotes and fields exactly, but LibreOffice rewrites style-inherited formatting as direct formatting on each run, where ONLYOFFICE returns the file byte-identical in structure.
 
 - **When to run it:** after installing one of the two services, and again to switch or to turn editing off.
-- **What it changes:** `officeSuite` in `store.json`. Through it: the package's dependency on that service, the host bridge's IP in `trusted_domains`, the generated Apache proxy that serves the editor from Nextcloud's own origin, and — on the next start, via the `office-suite` oneshot — the connector app's own settings.
+- **What it changes:** `officeSuite` in `store.json`. Through it: the package's dependency on that service, Nextcloud's own bridge IP in `trusted_domains`, the generated Apache proxy that serves the editor from Nextcloud's own origin, and — on the next start, via the `office-suite` oneshot — the connector app's own settings.
 - **Cost:** seconds, then a restart.
 - **Repeat safety:** idempotent; the form is pre-filled with the current choice.
 
@@ -222,7 +222,7 @@ The wait is a subscription, not a poll. It runs no commands, cannot fail, and re
 
 **A step that fails past that gate is retried, not reported.** The oneshot throws, so the SDK re-invokes it on a widening backoff capped at thirty seconds, and every attempt passes through the gate first — a document server that has gone away parks the retry rather than spinning it. The command's output is in the service log on each attempt, and the Office Connector check reads _Setting up …_ until an attempt succeeds. Nothing else is needed to recover: an app installed by hand, or an app store that comes back, is picked up by the next attempt.
 
-**The `trusted_domains` entry is load-bearing.** A document server fetches and saves files over the host bridge, and without that entry Nextcloud answers every one of those requests with `Trusted domain error` — the editor opens and then fails to load the document. Nextcloud matches on the host alone, so the bare IP covers whatever port the binding was assigned.
+**The callback address and its `trusted_domains` entry come from one value.** The document server fetches and saves files at Nextcloud's own bridge address: the numeric `lxcbr0` IPv4 row of the Web UI binding, on its assigned plaintext port (`--callback-url` for Collabora, `StorageUrl` for ONLYOFFICE). That IP is added to `trusted_domains`. Without it, Nextcloud answers every callback with `Trusted domain error`, and the editor opens but fails to load the document. The callback uses the numeric IP, not `startos.internal`, because document-server releases that predate that name cannot resolve it. To diagnose, compare `occ config:app:get richdocuments wopi_callback_url` (or `onlyoffice StorageUrl`) with `occ config:system:get trusted_domains`: the callback's host must be in the list.
 
 ### Maintenance — Reset Admin Password, Disable Maintenance Mode, Disable Non-default Apps, Scan Files, Repair
 

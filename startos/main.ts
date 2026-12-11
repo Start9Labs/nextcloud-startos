@@ -234,14 +234,26 @@ export const main = sdk.setupMain(async ({ effects }) => {
     })
     .const()
 
-  // A document server fetches and saves files over the host bridge, so the
-  // Host it sends has to be trusted or Nextcloud answers every request with
-  // `Trusted domain error`. Nextcloud matches on the host alone, so the bare
-  // bridge IP covers whatever port the binding was assigned.
-  const osIp = officeSuite ? await sdk.getOsIp(effects) : null
+  // The callback the document server is given for fetching and saving
+  // documents. Invariant: its host is in trusted_domains, or Nextcloud answers
+  // every callback with `Trusted domain error`. Numeric lxcbr0 IPv4 on the
+  // plaintext port: document servers that predate `startos.internal` reject a
+  // name they cannot resolve, and plaintext keeps certificates out of the path.
+  const ownBridge = officeSuite
+    ? await sdk.host
+        .getOwn(effects, 'main', (host) => {
+          const ui = host?.bindings[uiPort]?.interfaces.ui
+          const h = ui?.addressInfo.bridge.filter({
+            kind: 'ipv4',
+            predicate: (a) => !a.ssl,
+          }).hostnames[0]
+          return h?.port != null ? { host: h.hostname, port: h.port } : null
+        })
+        .const()
+    : null
   await configPhp.merge(effects, {
-    trusted_domains: osIp
-      ? [...new Set([...trustedDomains, osIp])].sort()
+    trusted_domains: ownBridge
+      ? [...new Set([...trustedDomains, ownBridge.host])].sort()
       : trustedDomains,
   })
 
@@ -534,19 +546,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   const officeConfigured =
     (await storeJson.read().once())?.officeConfigured ?? ''
-
-  // Nextcloud's own bridge address, which is what the document server is told
-  // to fetch and save documents through: plaintext, so neither side needs to
-  // trust this server's certificate.
-  const ownBridge = officeSuite
-    ? await sdk.host
-        .getBridgeAddress(effects, {
-          hostId: 'main',
-          internalPort: uiPort,
-          ssl: false,
-        })
-        .const()
-    : null
 
   const officeBackend = officeSuite
     ? await sdk.host
@@ -885,7 +884,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
             await reconcileOffice(subc, abort, effects, {
               suite: officeSuite,
               backend: officeBackend,
-              ownBridge,
+              ownBridge: ownBridge && `${ownBridge.host}:${ownBridge.port}`,
               configured: officeConfigured,
             })
             return null
