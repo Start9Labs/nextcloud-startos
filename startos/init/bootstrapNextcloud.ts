@@ -6,20 +6,23 @@ import {
   utils,
 } from '@start9labs/start-sdk'
 import { getAdminCredentials } from '../actions/getAdminCredentials'
+import { configPhp } from '../fileModels/config.php'
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
 import { priorVersions } from '../versions'
 import {
   getBaseDaemons,
-  getNextcloudBootstrapEnv,
   getNextcloudEnv,
   getNextcloudSub,
+  getPostgresDaemons,
   getPostgresEnv,
   getPostgresSub,
   getRandomPassword,
   getValkeySub,
   nextcloudMount,
+  POSTGRES_DB,
+  POSTGRES_USER,
 } from '../utils'
 
 // occ upgrade completes in minutes even on large instances, but cap it so a
@@ -109,9 +112,32 @@ export const bootstrapNextcloud = sdk.setupOnInit(
         actions: { pending: { postUpdate: Date.now() } },
       })
     } else if (kind === 'restore') {
-      await storeJson.merge(effects, {
-        actions: { pending: { previewCleanup: Date.now() } },
-      })
+      const instanceid = (await configPhp.read().once())?.instanceid
+      if (typeof instanceid !== 'string' || !/^\w+$/.test(instanceid))
+        throw new Error('No instanceid found in config.php')
+      const postgresSub = await getPostgresSub(effects)
+      // Backups omit the preview files, so drop the rows that point at them.
+      await getPostgresDaemons(effects, postgresSub, getPostgresEnv())
+        .addOneshot('clear-previews', {
+          subcontainer: postgresSub,
+          exec: {
+            command: [
+              'psql',
+              '-U',
+              POSTGRES_USER,
+              '-d',
+              POSTGRES_DB,
+              '-v',
+              'ON_ERROR_STOP=1',
+              '-c',
+              `DO $$ BEGIN IF to_regclass('oc_previews') IS NOT NULL THEN TRUNCATE oc_previews, oc_preview_versions; END IF; END $$;
+DELETE FROM oc_filecache WHERE starts_with(path, 'appdata_${instanceid}/preview/');`,
+            ],
+            user: 'postgres',
+          },
+          requires: ['postgres'],
+        })
+        .runUntilSuccess(300_000)
     }
   },
 )
@@ -229,7 +255,7 @@ async function runUpstreamUpgrade(
       subcontainer: nextcloudSub,
       exec: {
         command: sdk.useEntrypoint(['true']),
-        env: getNextcloudBootstrapEnv(postgresEnv),
+        env: { ...getNextcloudEnv(postgresEnv), NEXTCLOUD_UPDATE: '1' },
         // The pre-upgrade hook scan is the only line between the file sync and `occ upgrade`.
         ...entrypointProgress(copying, [
           ['=> Searching for hook scripts', migrating],

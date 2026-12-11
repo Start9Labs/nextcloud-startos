@@ -52,11 +52,11 @@ Three images: PostgreSQL and Valkey upstream and unmodified, and Nextcloud's own
 
 **Run `occ` from the host with `start-cli package attach nextcloud -n nextcloud-sub -u www-data -- php occ <command>`.** It is invoked through `php`, and it runs only as `www-data`.
 
-Before the web daemon starts, `chown` assigns files to `www-data`, `pg-recover` clears a stranded `postmaster.pid`, and `restore-previews` handles pending preview cleanup. Once the web daemon is ready, `finish-upgrade` completes interrupted Nextcloud upgrades and `long-running-tasks` runs queued maintenance. `external-storage`, `talk`, and `office-suite` reconcile their respective settings. `shared-volume-permission-repair` runs after `external-storage` when a repair is queued.
+Eight oneshots run alongside them, in order: `chown` hands any file in the data directory not already owned by `www-data` to it; `pg-recover` clears a stranded `postmaster.pid`; `finish-upgrade` completes a Nextcloud upgrade an interrupted start left half-done; `long-running-tasks` runs whatever `occ` work has been queued; `external-storage` reconciles the mounts; `talk` reconciles Nextcloud Talk's STUN, TURN and signaling settings; `office-suite` reconciles the office connector; `shared-volume-permission-repair` runs a queued **Fix Shared Volume Permissions** once `external-storage` exits.
 
 **The three reconciles wait for `finish-upgrade` and `long-running-tasks` to exit**, because either can hold Nextcloud in maintenance mode, where `occ` refuses their commands and a half-applied change would stay that way until the next start. A setting changed during post-update maintenance or a queued Repair therefore applies once that work finishes, which on a large instance can be hours.
 
-**Upgrade recovery runs after the image entrypoint has finished initializing Nextcloud.** On ordinary starts, `finish-upgrade` runs after the web daemon is ready, with Apache serving the maintenance page if `occ upgrade` needs to run. After a restore, `restore-previews` prepares the application without starting Apache and uses the same recovery before preview cleanup.
+**`finish-upgrade` runs after the web daemon is ready, not before it**, which is what makes it safe. In the normal case the upgrade has already happened during init and this is a no-op; when it does have work to do, Apache is up serving the maintenance page while `occ upgrade` runs, exactly as a manual recovery would. It fails open — nothing it does can prevent the service from serving.
 
 Apache also carries a generated `startos-office.conf`, written into the container's filesystem on every start; the four proxy modules it needs are enabled in the image, and so is `AllowEncodedSlashes NoDecode` on the default virtual host, which a virtual host does not inherit from server-level config. It puts the chosen document server on Nextcloud's own origin — `/browser`, `/cool` and `/hosting` for Collabora, `/ds-vpath` for ONLYOFFICE — which is what lets the editor work on every address Nextcloud is reachable at rather than one. The file is empty when no office suite is selected.
 
@@ -307,11 +307,11 @@ Mixed, and each half is scoped deliberately.
 
 - **`db` is dumped, not copied.** `Backups.withPgDump` takes a logical dump, authenticating with the `dbpassword` read out of `config.php`.
 - **`main` is copied wholesale** — `store.json`.
-- **Three subpaths of `nextcloud` are synced**: `data/` (user files and app data, except the root-level log files `nextcloud.log` and `nextcloud.log.1` and the contents of the regenerable preview cache at `appdata_<instanceid>/preview/`), `config/` (`config.php`), and `custom_apps/` (apps you installed). The preview exclusion is anchored at the data root and leaves its empty directory for legacy filecache cleanup. The rest of the volume — Nextcloud's own code and its built-in `apps/` — is not, because it comes from the image.
+- **Three subpaths of `nextcloud` are synced**: `data/` (user files and app data, except the root-level log files `nextcloud.log` and `nextcloud.log.1` and the contents of the preview cache, `appdata_<instanceid>/preview/`), `config/` (`config.php`), and `custom_apps/` (apps you installed). The rest of the volume — Nextcloud's own code and its built-in `apps/` — is not, because it comes from the image.
 - **External-storage sources are deliberately excluded.** Their files live on the source service's volume, mounted in from outside the synced paths, and that service backs up its own data. Only the mount's configuration and its filecache index travel in the dump, which is enough for the mount to re-link itself on restore.
 - **Shared volumes are excluded too.** Each is a StartOS backup item of its own, and the backup runs with shared mounts disabled. A volume restored from a backup is a new volume, with a new id and no grants: give Nextcloud access to it again, and it appears as a new folder.
 
-**Restore is complete** for everything Nextcloud owns — files, accounts, shares, and installed apps all return. On the first start after a restore, the "Preview Cleanup" health check tracks `occ preview:cleanup` before the web interface opens. The command clears the local preview cache and its database records, letting Nextcloud regenerate previews on demand. It leaves primary object storage untouched. If the restored server publishes different addresses, `trusted_domains` is rebuilt from the live ones on the first start rather than carried over.
+**Restore is complete** for everything Nextcloud owns — files, accounts, shares, and installed apps all return. Thumbnails do not: init clears the restored database's preview rows (`oc_previews`, `oc_preview_versions`, and the preview cache's `oc_filecache` entries), and Nextcloud regenerates each thumbnail on demand. If the restored server publishes different addresses, `trusted_domains` is rebuilt from the live ones on the first start rather than carried over.
 
 ## Limitations and Differences
 
@@ -362,7 +362,7 @@ startos_managed_env_vars:
   - PHP_UPLOAD_LIMIT
   - NEXTCLOUD_ADMIN_USER # install only
   - NEXTCLOUD_ADMIN_PASSWORD # install only
-  - NEXTCLOUD_UPDATE # init-time upgrades and pre-web restore preparation
+  - NEXTCLOUD_UPDATE # the init-time upgrade run only
 dependencies:
   - nextexplorer # optional, exists; only while selected as an external-storage source
   - filebrowser # optional, exists; only while selected as an external-storage source

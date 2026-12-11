@@ -40,7 +40,6 @@ export const { createBackup, restoreInit } = sdk.setupBackups(async () =>
           '+ /nextcloud.log*/',
           '/nextcloud.log',
           '/nextcloud.log.1',
-          // Retain the empty preview directory for legacy filecache cleanup.
           '/appdata_*/preview/*',
         ],
       },

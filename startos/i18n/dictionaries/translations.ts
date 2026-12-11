@@ -177,10 +177,6 @@ export default {
     210: 'No se completó el cambio de permisos o el escaneo. Consulte los detalles antes de reintentar; es posible que algunos permisos ya hayan cambiado.',
     211: 'Actualizando los permisos y volviendo a escanear el volumen compartido...',
     212: 'Otro proceso ya está escaneando el volumen compartido seleccionado.',
-    213: 'Limpieza de miniaturas',
-    214: 'Limpiando miniaturas...',
-    215: 'Error en la limpieza de miniaturas',
-    216: 'Nextcloud no pudo restablecer la caché de miniaturas tras la restauración. Toque para ver los detalles. En el almacenamiento local, vuelva a intentarlo con ${command}.',
   },
   de_DE: {
     0: 'Starte Nextcloud...',
@@ -358,10 +354,6 @@ export default {
     210: 'Die Änderung der Berechtigungen oder der Scan wurde nicht abgeschlossen. Prüfen Sie vor einem erneuten Versuch die Details; einige Dateiberechtigungen wurden möglicherweise bereits geändert.',
     211: 'Dateiberechtigungen ändern und das geteilte Volume erneut scannen...',
     212: 'Ein anderer Prozess scannt bereits das gewählte geteilte Volume.',
-    213: 'Vorschau-Bereinigung',
-    214: 'Vorschaubilder werden bereinigt...',
-    215: 'Vorschau-Bereinigung fehlgeschlagen',
-    216: 'Nextcloud konnte den Vorschau-Cache nach der Wiederherstellung nicht zurücksetzen. Tippen Sie für Details. Führen Sie bei lokalem Speicher ${command} aus, um es erneut zu versuchen.',
   },
   pl_PL: {
     0: 'Uruchamianie Nextcloud...',
@@ -539,10 +531,6 @@ export default {
     210: 'Nie ukończono zmiany uprawnień lub skanowania. Sprawdź szczegóły przed ponowną próbą; niektóre uprawnienia plików mogły już ulec zmianie.',
     211: 'Trwa zmiana uprawnień i ponowne skanowanie woluminu współdzielonego...',
     212: 'Inny proces już skanuje wybrany wolumin współdzielony.',
-    213: 'Czyszczenie miniatur',
-    214: 'Czyszczenie miniatur...',
-    215: 'Czyszczenie miniatur nie powiodło się',
-    216: 'Nextcloud nie mógł wyczyścić pamięci podręcznej miniatur po przywróceniu. Dotknij, aby zobaczyć szczegóły. W przypadku lokalnej pamięci masowej ponów próbę za pomocą ${command}.',
   },
   fr_FR: {
     0: 'Démarrage de Nextcloud...',
@@ -720,9 +708,5 @@ export default {
     210: 'La modification des permissions ou la réanalyse n’a pas abouti. Consultez les détails avant de réessayer : certaines permissions ont peut-être déjà été modifiées.',
     211: 'Modification des permissions et réanalyse du volume partagé...',
     212: 'Un autre processus analyse déjà le volume partagé sélectionné.',
-    213: 'Nettoyage des aperçus',
-    214: 'Nettoyage des aperçus...',
-    215: 'Échec du nettoyage des aperçus',
-    216: 'Nextcloud n’a pas pu vider le cache d’aperçus après la restauration. Touchez pour voir les détails. Pour réessayer sur un stockage local, exécutez ${command}.',
   },
 } satisfies Record<string, LangDict>

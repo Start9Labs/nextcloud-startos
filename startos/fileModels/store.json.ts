@@ -8,15 +8,11 @@ const actionTimestamps = z.looseObject({
   indexPlaces: z.number().optional(),
   scanFiles: z.number().optional(),
   repair: z.number().optional(),
-  previewCleanup: z.number().optional(),
   sharedVolumePermissions: z.number().optional(),
 })
 
 export type ActionId = keyof typeof actionTimestamps.shape
-export type OccTaskId = Exclude<
-  ActionId,
-  'previewCleanup' | 'sharedVolumePermissions'
->
+export type OccTaskId = Exclude<ActionId, 'sharedVolumePermissions'>
 export const ACTION_IDS = Object.keys(actionTimestamps.shape) as ActionId[]
 
 const pendingActions = actionTimestamps.extend({

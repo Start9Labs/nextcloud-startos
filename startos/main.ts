@@ -55,7 +55,6 @@ import {
   coturnMountpoint,
   coturnSecretPath,
   getBaseDaemons,
-  getNextcloudBootstrapEnv,
   getNextcloudEnv,
   getNextcloudSub,
   getPostgresEnv,
@@ -85,8 +84,6 @@ const DEFERRED_UPGRADE_STEPS = [
   ['db:add-missing-indices', '--no-interaction'],
   ['maintenance:repair', '--include-expensive', '--no-interaction'],
 ]
-
-const PREVIEW_CLEANUP_COMMAND = 'preview:cleanup'
 
 // Run in order; the first failure ends the task.
 const OCC_ARGS: Record<OccTaskId, string[][]> = {
@@ -202,16 +199,6 @@ const TASK_NOTICE: Record<
       title: i18n('Repair Failed'),
       message: i18n(
         'The repair routine exited with an error — tap for the last log lines. Re-run the "Repair" action to retry.',
-      ),
-    },
-  },
-  previewCleanup: {
-    ok: null,
-    failed: {
-      title: i18n('Preview Cleanup Failed'),
-      message: i18n(
-        'Nextcloud could not reset the preview cache after restore. Tap for details. To retry on local storage, run ${command}.',
-        { command: `occ ${PREVIEW_CLEANUP_COMMAND}` },
       ),
     },
   },
@@ -664,23 +651,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
       valkeySub,
       postgresEnv,
     )
-      .addOneshot('restore-previews', {
-        subcontainer: nextcloudSub,
-        exec: {
-          fn: async (subc, abort) => {
-            await runQueuedTask(
-              effects,
-              abort,
-              pending,
-              'previewCleanup',
-              (progress) =>
-                cleanupRestoredPreviews(subc, abort, postgresEnv, progress),
-            )
-            return null
-          },
-        },
-        requires: ['chown', 'postgres', 'valkey'],
-      })
       .addDaemon('nextcloud', {
         subcontainer: nextcloudSub,
         exec: {
@@ -703,8 +673,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           // — the `finish-upgrade` oneshot below is the real safety net.
           gracePeriod: 300_000,
         },
-        // Preview cleanup requires exclusive access to the preview cache.
-        requires: ['chown', 'postgres', 'valkey', 'restore-previews'],
+        requires: ['chown', 'postgres', 'valkey'],
       })
       .addDaemon('cron', {
         subcontainer: nextcloudSub,
@@ -767,10 +736,42 @@ export const main = sdk.setupMain(async ({ effects }) => {
                 .catch(() => null)
 
             try {
-              const result = await recoverUpstreamUpgrade(subc, abort)
-              if (!result || abort.aborted) return null
+              if (abort.aborted) return null
+
+              const status = await subc
+                .exec(['php', 'occ', 'status', '--output=json'], {
+                  user: 'www-data',
+                })
+                .catch(() => null)
+              const out = `${status?.stdout?.toString() ?? ''}\n${status?.stderr?.toString() ?? ''}`
+              // Match both the JSON ("needsDbUpgrade":true) and human
+              // (needsDbUpgrade: true) shapes, plus occ's "… require upgrade"
+              // banner — so detection doesn't hinge on --output=json taking effect.
+              if (
+                !/needsDbUpgrade["']?\s*:\s*true/i.test(out) &&
+                !/requires? upgrade/i.test(out)
+              ) {
+                return null
+              }
+
+              console.info(
+                i18n('Completing an interrupted Nextcloud upgrade...'),
+              )
+              const result = await spawnOcc(subc, abort, [
+                'upgrade',
+                '--no-interaction',
+              ])
+              if (result == null) return null // aborted mid-upgrade; resumes next start
 
               if (result.code === 0) {
+                // The upgrade toggles maintenance mode while it runs and normally
+                // clears it; ensure it's off in case this run resumed one that was
+                // interrupted with the flag already set.
+                await subc
+                  .exec(['php', 'occ', 'maintenance:mode', '--off'], {
+                    user: 'www-data',
+                  })
+                  .catch(() => null)
                 await sdk.notification
                   .create(effects, {
                     level: 'success',
@@ -806,9 +807,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
         subcontainer: nextcloudSub,
         exec: {
           fn: async (subc, abort) => {
-            for (const id of Object.keys(OCC_ARGS) as OccTaskId[]) {
+            for (const id of ACTION_IDS) {
               if (abort.aborted) break
-              if (pending[id] == null) continue
+              if (id === 'sharedVolumePermissions' || pending[id] == null)
+                continue
               await runQueuedTask(effects, abort, pending, id, (progress) =>
                 runOcc(subc, abort, OCC_ARGS[id], progress),
               )
@@ -1164,20 +1166,6 @@ export const main = sdk.setupMain(async ({ effects }) => {
             }
           : null,
       )
-      .addHealthCheck('preview-cleanup', () =>
-        isPending(pending, completed, 'previewCleanup')
-          ? {
-              ready: {
-                display: i18n('Preview Cleanup'),
-                fn: taskHealth(
-                  'previewCleanup',
-                  i18n('Cleaning up previews...'),
-                ),
-              },
-              requires: [] as const,
-            }
-          : null,
-      )
       .addHealthCheck('shared-volume-permissions', () =>
         isPending(pending, completed, 'sharedVolumePermissions')
           ? {
@@ -1292,90 +1280,6 @@ async function runOcc(
     if (result?.code !== 0) break
   }
   return result
-}
-
-// Run only after the Nextcloud entrypoint has initialized the application.
-async function recoverUpstreamUpgrade(
-  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
-  abort: AbortSignal,
-): Promise<TaskExit | null> {
-  if (abort.aborted) return null
-  const status = await subc
-    .exec(['php', 'occ', 'status', '--output=json'], {
-      user: 'www-data',
-      abort,
-    })
-    .catch(() => null)
-  const out = `${status?.stdout?.toString() ?? ''}\n${status?.stderr?.toString() ?? ''}`
-  // Match both the JSON ("needsDbUpgrade":true) and human
-  // (needsDbUpgrade: true) shapes, plus occ's "… require upgrade"
-  // banner — so detection doesn't hinge on --output=json taking effect.
-  if (
-    !/needsDbUpgrade["']?\s*:\s*true/i.test(out) &&
-    !/requires? upgrade/i.test(out)
-  ) {
-    return null
-  }
-
-  console.info(i18n('Completing an interrupted Nextcloud upgrade...'))
-  const result = await spawnOcc(subc, abort, ['upgrade', '--no-interaction'])
-  if (result?.code === 0 && !abort.aborted) {
-    // The upgrade toggles maintenance mode while it runs and normally
-    // clears it; ensure it's off in case this run resumed one that was
-    // interrupted with the flag already set.
-    await subc
-      .exec(['php', 'occ', 'maintenance:mode', '--off'], {
-        user: 'www-data',
-        abort,
-      })
-      .catch(() => null)
-  }
-  return result
-}
-
-async function cleanupRestoredPreviews(
-  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
-  abort: AbortSignal,
-  postgresEnv: Record<string, string>,
-  progress: TaskProgress,
-): Promise<TaskExit | null> {
-  // Backups omit the installed application code.
-  await subc.execFail(['/entrypoint.sh', 'true'], {
-    user: 'root',
-    env: getNextcloudBootstrapEnv(postgresEnv),
-    timeout: null,
-    abort,
-  })
-  const upgrade = await recoverUpstreamUpgrade(subc, abort)
-  if (abort.aborted) return null
-  if (upgrade && upgrade.code !== 0) return upgrade
-
-  // Restore cleanup must not delete previews in a primary object store.
-  if (!(await usesLocalPreviewStorage(subc, abort))) {
-    return { code: 0, signal: null, tail: '' }
-  }
-  return spawnOcc(subc, abort, [PREVIEW_CLEANUP_COMMAND], progress)
-}
-
-async function usesLocalPreviewStorage(
-  subc: Awaited<ReturnType<typeof getNextcloudSub>>,
-  abort: AbortSignal,
-): Promise<boolean> {
-  const { exitCode, stdout } = await subc.exec(
-    ['php', 'occ', 'config:list', 'system', '--output=json'],
-    { user: 'www-data', abort },
-  )
-  if (exitCode === 0) {
-    try {
-      const { system } = JSON.parse(stdout.toString()) as {
-        system: Record<string, unknown>
-      }
-      return ![system.objectstore, system.objectstore_multibucket].some(
-        (store) => (Array.isArray(store) ? store.length > 0 : Boolean(store)),
-      )
-    } catch {}
-  }
-  throw new Error('Could not determine Nextcloud preview storage')
 }
 
 async function runSharedVolumePermissionRepair(

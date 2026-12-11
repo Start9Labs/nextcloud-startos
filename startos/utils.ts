@@ -184,10 +184,6 @@ export function getNextcloudEnv(postgresEnv: Record<string, string>) {
   }
 }
 
-export function getNextcloudBootstrapEnv(postgresEnv: Record<string, string>) {
-  return { ...getNextcloudEnv(postgresEnv), NEXTCLOUD_UPDATE: '1' }
-}
-
 export const locales = {
   en_US: 'English (US)',
   en_GB: 'English (GB)',
@@ -276,39 +272,12 @@ export function getPostgresSub(effects: T.Effects) {
   )
 }
 
-export function getBaseDaemons(
+export function getPostgresDaemons(
   effects: T.Effects,
   postgresSub: Awaited<ReturnType<typeof getPostgresSub>>,
-  nextcloudSub: Awaited<ReturnType<typeof getNextcloudSub>>,
-  valkeySub: Awaited<ReturnType<typeof getValkeySub>>,
   postgresEnv: Record<string, string>,
 ) {
   return sdk.Daemons.of(effects)
-    .addOneshot('chown', {
-      subcontainer: nextcloudSub,
-      exec: {
-        command: [
-          'find',
-          NEXTCLOUD_PATH,
-          '(',
-          '!',
-          '-user',
-          'www-data',
-          '-o',
-          '!',
-          '-group',
-          'www-data',
-          ')',
-          '-exec',
-          'chown',
-          '-h',
-          'www-data:www-data',
-          '{}',
-          '+',
-        ],
-      },
-      requires: [],
-    })
     .addOneshot('pg-recover', {
       subcontainer: postgresSub,
       exec: {
@@ -351,6 +320,41 @@ export function getBaseDaemons(
         },
       },
       requires: ['pg-recover'],
+    })
+}
+
+export function getBaseDaemons(
+  effects: T.Effects,
+  postgresSub: Awaited<ReturnType<typeof getPostgresSub>>,
+  nextcloudSub: Awaited<ReturnType<typeof getNextcloudSub>>,
+  valkeySub: Awaited<ReturnType<typeof getValkeySub>>,
+  postgresEnv: Record<string, string>,
+) {
+  return getPostgresDaemons(effects, postgresSub, postgresEnv)
+    .addOneshot('chown', {
+      subcontainer: nextcloudSub,
+      exec: {
+        command: [
+          'find',
+          NEXTCLOUD_PATH,
+          '(',
+          '!',
+          '-user',
+          'www-data',
+          '-o',
+          '!',
+          '-group',
+          'www-data',
+          ')',
+          '-exec',
+          'chown',
+          '-h',
+          'www-data:www-data',
+          '{}',
+          '+',
+        ],
+      },
+      requires: [],
     })
     .addDaemon('valkey', {
       subcontainer: valkeySub,

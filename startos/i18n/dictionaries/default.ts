@@ -247,12 +247,6 @@ const dict = {
   'The permissions change or rescan did not finish. Check the details before retrying; some file permissions may already have changed.': 210,
   'Updating permissions and rescanning the shared volume...': 211,
   'Another process is already scanning the selected shared volume.': 212,
-
-  // main.ts: preview cleanup after a restore
-  'Preview Cleanup': 213,
-  'Cleaning up previews...': 214,
-  'Preview Cleanup Failed': 215,
-  'Nextcloud could not reset the preview cache after restore. Tap for details. To retry on local storage, run ${command}.': 216,
 } as const
 
 /**

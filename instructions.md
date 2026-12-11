@@ -37,7 +37,7 @@ Point a Nextcloud desktop or mobile client (or any WebDAV client) at the **WebDA
 
 ### Restoring from backup
 
-Backups include the original files, not their thumbnails. On the first start after a restore, the web interface waits for **Preview Cleanup**. Nextcloud then regenerates thumbnails as you browse.
+Backups include your files but not their thumbnails. After a restore, Nextcloud regenerates each thumbnail the first time you browse to it.
 
 ### Actions
 
