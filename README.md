@@ -89,7 +89,7 @@ Two models, and only one of them is upstream's.
 
 **Enforced** — re-asserted whenever the package writes: the database connection (type, name, host, port, user, table prefix), the Valkey memcache trio and its connection, `datadirectory`, `trusted_proxies` (the service bridge's subnet), `filelocking.enabled`, `check_for_working_wellknown_setup`, `overwriteprotocol` (held unset, so a value set by hand is removed), and the four in the table below.
 
-**Derived** — `trusted_domains`, rebuilt from the Web UI binding's hostnames and the [office callback host](#office-suite). The configuration rebuilds when those hostnames or the office callback change, not when unrelated address metadata changes.
+**Derived** — `trusted_domains`, rebuilt from the Web UI binding's hostnames, the StartOS bridge name `startos.internal`, and the [office callback host](#office-suite). The configuration rebuilds when those hostnames or the office callback change, not when unrelated address metadata changes.
 
 **Defaulted** — `overwrite.cli.url` keeps whatever it is set to, but a missing or blank value is replaced with `http://localhost`, the value Nextcloud's own installer writes. Nextcloud's Teams app takes its local instance name from it and fails the personal settings page without one.
 
@@ -142,6 +142,8 @@ Two interfaces, both on the same binding and port. WebDAV is the same server und
 
 Neither is masked. Nextcloud checks request hosts against its [generated `trusted_domains` list](#file-models).
 
+To diagnose another service on the server that gets `400` with `Trusted domain error` at `startos.internal:<assigned port>`, check that `occ config:system:get trusted_domains` lists `startos.internal`.
+
 **Legacy binding retirement:** updates retire container-port 443 and 8080 bindings left on `main` by the StartOS 0.3.5 package, leaving port 80, its assigned external ports, and the host's domains intact. If either legacy binding existed, `reattachUiOnions` in `store.json` stays pending until Tor is installed at `0.4.9.13:1` or newer. Init reattaches unused `nextcloud/main/*` onions to the Web UI on 80 without SSL, retaining their hostnames; addresses already served by a `main` binding are skipped. It clears the flag after every attachment succeeds, or preserves it for a later init after failure. Tor is optional: its absence defers reattachment without failing the Nextcloud update.
 
 **Apache's connection timeouts are raised above every hop in front of it** — `KeepAliveTimeout 75` and `RequestReadTimeout header=90`, via `startos-proxy-keepalive.conf` baked into the image. The StartOS reverse proxy pins each client connection to a single backend connection (it never re-dials) and holds idle client connections for up to 60 seconds, and sync clients poll every 30; Debian's stock timeouts (5 s keep-alive, 20–40 s request-read) closed the backend leg first, which desktop clients experienced as periodic "Network error" disconnect/reconnect flaps, with paired `" -" 408 0` entries from the bridge gateway (`10.0.3.1`) in the service log at each flap. Details in the start-os issue: <https://github.com/Start9Labs/start-technologies/issues/3731>. If those symptoms return, first check the snippet is still enabled: `start-cli package attach nextcloud -n nextcloud-sub -- ls /etc/apache2/conf-enabled/`.
@@ -160,7 +162,7 @@ A `critical` task then asks you to reveal the admin password. **The action that 
 
 ## Actions
 
-Eleven actions in three groups, plus one hidden.
+Twelve actions in three groups, plus one hidden.
 
 ### Configure
 
