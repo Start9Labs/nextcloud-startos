@@ -253,6 +253,12 @@ export const main = sdk.setupMain(async ({ effects }) => {
           ),
       )
 
+      // Other services on this server send this name as the Host. Same filter as
+      // `getBridgeAddress`, which the Show Internal Address action reads.
+      addresses?.bridge
+        .filter({ kind: 'domain' })
+        .hostnames.forEach((h) => trustedDomains.add(h.hostname))
+
       // Legacy Collabora WOPI allowlists accept only the numeric bridge endpoint.
       const callback = officeSuite
         ? addresses?.bridge.filter({

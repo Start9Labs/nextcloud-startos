@@ -4,6 +4,7 @@ import { downloadModels } from './app-commands/downloadModels'
 import { indexMemories } from './app-commands/indexMemories'
 import { indexPlaces } from './app-commands/indexPlaces'
 import { getAdminCredentials } from './getAdminCredentials'
+import { internalAddress } from './internalAddress'
 import { disableMaintenanceMode } from './maintenance/disableMaintenanceMode'
 import { disableUnstableApps } from './maintenance/disableUnstableApps'
 import { repair } from './maintenance/repair'
@@ -17,6 +18,7 @@ export const actions = sdk.Actions.of()
   .addAction(setConfig)
   .addAction(externalStorage)
   .addAction(setOfficeSuite)
+  .addAction(internalAddress)
   .addAction(resetAdmin)
   .addAction(disableMaintenanceMode)
   .addAction(disableUnstableApps)

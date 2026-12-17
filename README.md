@@ -89,7 +89,7 @@ Two models, and only one of them is upstream's.
 
 **Enforced** — re-asserted whenever the package writes: the database connection (type, name, host, port, user, table prefix), the Valkey memcache trio and its connection, `datadirectory`, `trusted_proxies` (the service bridge's subnet), `filelocking.enabled`, `check_for_working_wellknown_setup`, `overwriteprotocol` (held unset, so a value set by hand is removed), and the four in the table below.
 
-**Derived** — `trusted_domains`, rebuilt from the Web UI binding's hostnames and the [office callback host](#office-suite). The configuration rebuilds when those hostnames or the office callback change, not when unrelated address metadata changes.
+**Derived** — `trusted_domains`, rebuilt from the Web UI binding's hostnames, the StartOS bridge name `startos.internal`, and the [office callback host](#office-suite). The configuration rebuilds when those hostnames or the office callback change, not when unrelated address metadata changes.
 
 **Defaulted** — `overwrite.cli.url` keeps whatever it is set to, but a missing or blank value is replaced with `http://localhost`, the value Nextcloud's own installer writes. Nextcloud's Teams app takes its local instance name from it and fails the personal settings page without one.
 
@@ -142,6 +142,8 @@ Two interfaces, both on the same binding and port. WebDAV is the same server und
 
 Neither is masked. Nextcloud checks request hosts against its [generated `trusted_domains` list](#file-models).
 
+**Other services on the server reach Nextcloud at `http://startos.internal:<assigned port>`**, the plaintext bridge address of the same binding. The port is assigned per server; [Show Internal Address](#show-internal-address) reads it. To diagnose a caller that gets `400` with `Trusted domain error`, check that `occ config:system:get trusted_domains` lists `startos.internal`. The bridge also has an `https://` address, but its certificate is signed by the server's own root CA, which a caller must trust first.
+
 **Legacy binding retirement:** updates retire container-port 443 and 8080 bindings left on `main` by the StartOS 0.3.5 package, leaving port 80, its assigned external ports, and the host's domains intact. If either legacy binding existed, `reattachUiOnions` in `store.json` stays pending until Tor is installed at `0.4.9.13:1` or newer. Init reattaches unused `nextcloud/main/*` onions to the Web UI on 80 without SSL, retaining their hostnames; addresses already served by a `main` binding are skipped. It clears the flag after every attachment succeeds, or preserves it for a later init after failure. Tor is optional: its absence defers reattachment without failing the Nextcloud update.
 
 **Apache's connection timeouts are raised above every hop in front of it** — `KeepAliveTimeout 75` and `RequestReadTimeout header=90`, via `startos-proxy-keepalive.conf` baked into the image. The StartOS reverse proxy pins each client connection to a single backend connection (it never re-dials) and holds idle client connections for up to 60 seconds, and sync clients poll every 30; Debian's stock timeouts (5 s keep-alive, 20–40 s request-read) closed the backend leg first, which desktop clients experienced as periodic "Network error" disconnect/reconnect flaps, with paired `" -" 408 0` entries from the bridge gateway (`10.0.3.1`) in the service log at each flap. Details in the start-os issue: <https://github.com/Start9Labs/start-technologies/issues/3731>. If those symptoms return, first check the snippet is still enabled: `start-cli package attach nextcloud -n nextcloud-sub -- ls /etc/apache2/conf-enabled/`.
@@ -160,7 +162,7 @@ A `critical` task then asks you to reveal the admin password. **The action that 
 
 ## Actions
 
-Eleven actions in three groups, plus one hidden.
+Thirteen actions in three groups, plus one hidden.
 
 ### Configure
 
@@ -225,6 +227,16 @@ The wait is a subscription, not a poll. It runs no commands, cannot fail, and re
 **A step that fails past that gate is retried, not reported.** The oneshot throws, so the SDK re-invokes it on a widening backoff capped at thirty seconds, and every attempt passes through the gate first — a document server that has gone away parks the retry rather than spinning it. The command's output is in the service log on each attempt, and the Office Connector check reads _Setting up …_ until an attempt succeeds. Nothing else is needed to recover: an app installed by hand, or an app store that comes back, is picked up by the next attempt.
 
 **The callback address and its `trusted_domains` entry come from one value.** The document server fetches and saves files at Nextcloud's own bridge address: the numeric `lxcbr0` IPv4 row of the Web UI binding, on its assigned plaintext port (`--callback-url` for Collabora, `StorageUrl` for ONLYOFFICE). That IP is added to `trusted_domains`. Without it, Nextcloud answers every callback with `Trusted domain error`, and the editor opens but fails to load the document. Older Collabora packages allowlist the numeric WOPI endpoint, not `startos.internal`. To diagnose, compare `occ config:app:get richdocuments wopi_callback_url` (or `onlyoffice StorageUrl`) with `occ config:system:get trusted_domains`: the callback's host must be in the list.
+
+### Show Internal Address
+
+Shows the address other services on this server, such as n8n, use to reach Nextcloud: the WebDAV address (`http://startos.internal:<port>/remote.php/webdav`) and the bare server address.
+
+- **When to run it:** when connecting another service, and again if that service can no longer connect after Nextcloud was reinstalled or its port was reassigned.
+- **What it changes:** nothing. It reads the Web UI binding's plaintext bridge address at that moment.
+- **Cost:** immediate, no restart. Available whether Nextcloud is running or stopped.
+
+**Nextcloud builds absolute links from the host a request came in on**, so a link returned to a service that called the internal address, such as a new share link, starts with `http://startos.internal:<port>` and does not open in a browser. Replace that part with one of the Web UI's addresses before passing the link on.
 
 ### Maintenance — Reset Admin Password, Disable Maintenance Mode, Disable Non-default Apps, Scan Files, Fix Shared Volume Permissions, Repair
 
@@ -381,6 +393,7 @@ actions:
   - set-config
   - external-storage # only-running
   - set-office-suite
+  - internal-address # read-only; shows the startos.internal address
   - reset-admin # only-running
   - disable-maintenance # only-running
   - disable-unstable-apps # only-running
