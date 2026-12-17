@@ -263,17 +263,6 @@ const dict = {
   '"${path}" is not a folder inside ${source}': 224,
   '"${path}" is listed twice': 225,
   'Select at least one user.': 226,
-
-  // actions/internalAddress.ts
-  'Show Internal Address': 227,
-  'Show the address other services on this server, such as n8n, can use to reach Nextcloud': 228,
-  'StartOS has not assigned an internal address yet.': 229,
-  'Internal Address': 230,
-  'These addresses work only from other services on this server, not from your browser. Sign in with your Nextcloud username and an app password, which you create in Nextcloud under Personal settings → Security.': 231,
-  'WebDAV Address': 232,
-  'For file access, such as the NextCloud credential in n8n.': 233,
-  'Server Address': 234,
-  'For services that ask for the address of the Nextcloud server.': 235,
 } as const
 
 /**

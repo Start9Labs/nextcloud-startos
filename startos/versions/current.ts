@@ -4,15 +4,15 @@ export const current = VersionInfo.of({
   version: '35.0.4:4',
   releaseNotes: {
     en_US:
-      'Other services on your server, such as n8n, can now connect to Nextcloud at its internal startos.internal address. The new Show Internal Address action shows the address to copy.',
+      'Other services on your server, such as n8n, can now connect to Nextcloud at its internal startos.internal address.',
     es_ES:
-      'Otros servicios de tu servidor, como n8n, ahora pueden conectarse a Nextcloud en su dirección interna startos.internal. La nueva acción Mostrar dirección interna muestra la dirección que debes copiar.',
+      'Otros servicios de tu servidor, como n8n, ahora pueden conectarse a Nextcloud en su dirección interna startos.internal.',
     de_DE:
-      'Andere Dienste auf Ihrem Server, etwa n8n, können sich jetzt über die interne Adresse startos.internal mit Nextcloud verbinden. Die neue Aktion Interne Adresse anzeigen zeigt die Adresse zum Kopieren.',
+      'Andere Dienste auf Ihrem Server, etwa n8n, können sich jetzt über die interne Adresse startos.internal mit Nextcloud verbinden.',
     pl_PL:
-      'Inne usługi na Twoim serwerze, takie jak n8n, mogą teraz łączyć się z Nextcloud pod jego wewnętrznym adresem startos.internal. Nowa akcja Pokaż adres wewnętrzny pokazuje adres do skopiowania.',
+      'Inne usługi na Twoim serwerze, takie jak n8n, mogą teraz łączyć się z Nextcloud pod jego wewnętrznym adresem startos.internal.',
     fr_FR:
-      "Les autres services de votre serveur, comme n8n, peuvent désormais se connecter à Nextcloud à son adresse interne startos.internal. La nouvelle action Afficher l'adresse interne montre l'adresse à copier.",
+      'Les autres services de votre serveur, comme n8n, peuvent désormais se connecter à Nextcloud à son adresse interne startos.internal.',
   },
   migrations: {
     up: async () => {},

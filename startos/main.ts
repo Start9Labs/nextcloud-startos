@@ -253,8 +253,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           ),
       )
 
-      // Other services on this server send this name as the Host. Same filter as
-      // `getBridgeAddress`, which the Show Internal Address action reads.
+      // Other services on this server send this name as the Host.
       addresses?.bridge
         .filter({ kind: 'domain' })
         .hostnames.forEach((h) => trustedDomains.add(h.hostname))
